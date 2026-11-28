@@ -19,9 +19,9 @@
       "policy_id": "reading-history",
       "data_categories": ["question", "cards", "ai_interpretation"],
       "trigger": "authenticated_reading_created_or_guest_claimed",
-      "retention_period": "indefinite_until_account_or_data_deletion",
+      "retention_period": "Until account or data deletion. For active Pro accounts, a daily cleanup keeps interpretations for the latest 50 questions.",
       "legal_basis_reference": null,
-      "deletion_mechanism": "history_soft_delete_retains_data_until_account_or_data_deletion",
+      "deletion_mechanism": "history_soft_delete_and_daily_pro_interpretation_cleanup",
       "backup_handling": null,
       "status": "proposed",
       "manual_approved": false

@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Future Viewer Pro answer cleanup daily
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 Europe/Moscow
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,15 @@
+[Unit]
+Description=Clear older Future Viewer Pro reading answers
+After=docker.service
+Requires=docker.service
+StartLimitIntervalSec=1h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+User=deploy
+StandardInput=file:/usr/local/share/future-viewer/pro-answer-retention/cleanup.sql
+ExecStart=:/usr/bin/docker exec -i -e "PGOPTIONS=-c lock_timeout=5s -c statement_timeout=5min" future-viewer-postgres-1 sh -ec 'exec psql -X -v ON_ERROR_STOP=1 --username="$POSTGRES_USER" --dbname="$POSTGRES_DB"'
+Restart=on-failure
+RestartSec=5min
+TimeoutStartSec=6min
