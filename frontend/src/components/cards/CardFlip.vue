@@ -23,6 +23,7 @@ const compact = computed(() => w.value < 90)
     :class="{ compact }"
     :style="{ width: w + 'px', height: h + 'px', '--card-rotation': rotation + 'deg' }"
   >
+    <div v-if="faceUp" class="reveal-light" aria-hidden="true" />
     <div class="card-inner" :class="{ 'is-flipped': faceUp }">
       <div class="card-face card-back"></div>
       <div class="card-face card-front">
@@ -49,9 +50,7 @@ const compact = computed(() => w.value < 90)
 
 <style scoped>
 .card-flip {
-  perspective: 1200px;
-  will-change: transform;
-  contain: layout paint style;
+  contain: layout style;
   transform: translateZ(0);
 }
 
@@ -59,14 +58,13 @@ const compact = computed(() => w.value < 90)
   position: relative;
   width: 100%;
   height: 100%;
-  transform-style: preserve-3d;
-  transition: transform 0.6s cubic-bezier(0.3, 0.9, 0.2, 1);
-  will-change: transform;
+  perspective: 1200px;
 }
 
-.card-inner.is-flipped {
-  transform: rotateY(180deg);
-}
+/* Each face travels only to the edge, so a flattened 3D layer cannot
+   expose a mirrored image in mobile WebKit. */
+.is-flipped .card-back { transform: rotateY(90deg); visibility: hidden; }
+.is-flipped .card-front { transform: rotateY(0); visibility: visible; }
 
 .card-face {
   position: absolute;
@@ -86,7 +84,8 @@ const compact = computed(() => w.value < 90)
   border: none;
 }
 .card-front {
-  transform: rotateY(180deg);
+  visibility: hidden;
+  transform: rotateY(-90deg);
   background: linear-gradient(180deg, #2a1248 0%, #13082a 100%);
   display: flex;
   align-items: center;
@@ -162,9 +161,42 @@ const compact = computed(() => w.value < 90)
   border-radius: 8px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .card-inner {
-    transition-duration: 0.01ms;
+@media (prefers-reduced-motion: no-preference) {
+  .is-flipped .card-back { transition: transform .23s ease-in, visibility 0s .23s; }
+  .is-flipped .card-front {
+    transition: transform .37s cubic-bezier(.24,.56,.31,1) .23s, visibility 0s .23s;
   }
+  .reveal-light {
+    position: absolute;
+    inset: -18% -30%;
+    background: radial-gradient(closest-side, #ffd8a87a, #e6a2fe3b 58%, transparent);
+    animation: illuminate .68s ease-out both;
+  }
+  .reveal-light::before, .reveal-light::after {
+    content: "";
+    position: absolute;
+    width: 10%;
+    aspect-ratio: .68;
+    background: #ffe7b0;
+    clip-path: polygon(50% 0, 60% 41%, 100% 50%, 60% 59%, 50% 100%, 40% 59%, 0 50%, 40% 41%);
+  }
+  .reveal-light::before { top: 7%; left: 18%; }
+  .reveal-light::after { bottom: 6%; right: 17%; }
+  .is-flipped .card-front::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(115deg, transparent 20%, #ffda9114 35%, #fff8d89c 50%, #ffeba52b 57%, transparent 72%);
+    animation: glint .43s .23s ease-out both;
+  }
+}
+@keyframes illuminate {
+  0% { opacity: 0; transform: scale(.8) rotate(-8deg); }
+  45% { opacity: .9; }
+  100% { opacity: 0; transform: scale(1.22) rotate(7deg); }
+}
+@keyframes glint {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
 }
 </style>

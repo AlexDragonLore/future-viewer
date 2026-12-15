@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { SkipForward, Volume2, VolumeX } from 'lucide-vue-next'
 import { useReadingStore } from '@/stores/useReadingStore'
 import { useAuthStore } from '@/stores/useAuthStore'
 import CardDeck from '@/components/cards/CardDeck.vue'
+import ReadingSky from '@/components/cards/ReadingSky.vue'
 import CardFlip from '@/components/cards/CardFlip.vue'
 import { computeSlots, computeCardWidth } from '@/composables/useSpread'
 import { dealCards, shuffleDeck } from '@/composables/useCardAnimation'
@@ -26,6 +27,12 @@ const cardRefs: HTMLElement[] = []
 const spread = ref<SpreadType>()
 const question = ref('')
 const cardWidth = ref(140)
+const deckWidth = ref(140)
+const centerY = ref(0)
+const dialSize = ref(0)
+const heading = ref<HTMLElement | null>(null)
+const controls = ref<HTMLElement | null>(null)
+const headingBottom = () => heading.value ? heading.value.offsetTop + heading.value.offsetHeight : 0
 const revealed = ref<Reading | null>(null)
 const flipped = ref(0)
 const skipped = ref(false)
@@ -61,6 +68,10 @@ function skip() {
   endMotion?.()
 }
 
+watch(prefersReducedMotion, reduce => {
+  if (reduce) skip()
+})
+
 onBeforeUnmount(() => {
   active = false
   skip()
@@ -73,8 +84,10 @@ function setCardRef(el: Element | null, i: number) {
 }
 
 async function deal(type: SpreadType) {
+  // Let Vue apply the measured deck size before GSAP sets up the fan.
+  await nextTick()
   const deck = deckRef.value?.$el
-  if (!deck || !board.value || skipped.value) return
+  if (!active || !deck || !board.value || skipped.value) return
   unlockAudio()
   playShuffle()
   await new Promise<void>(resolve => { timeline = shuffleDeck(deck, resolve) })
@@ -84,12 +97,16 @@ async function deal(type: SpreadType) {
   const slots = computeSlots(type, rect.width, rect.height)
   const halfWidth = cardWidth.value / 2
   const halfHeight = cardWidth.value * .825
-  const from = { x: rect.width / 2 - halfWidth, y: rect.height / 2 - halfHeight }
+  const from = { x: rect.width / 2 - halfWidth, y: centerY.value - halfHeight }
+  const ceiling = headingBottom() + 16
+  const originTop = centerY.value - deckWidth.value * .825
   stage.value = 'dealing'
   await nextTick()
   if (skipped.value) return
   const targets = cardRefs.map((el, i) => ({
-    el, from, to: { x: slots[i].x - halfWidth, y: slots[i].y - halfHeight },
+    el, from, initialScale: deckWidth.value / cardWidth.value,
+    headroom: Math.min(originTop, slots[i].y - halfHeight) - ceiling,
+    to: { x: slots[i].x - halfWidth, y: slots[i].y - halfHeight },
   }))
   await new Promise<void>(resolve => { timeline = dealCards(targets, resolve) })
 }
@@ -115,10 +132,18 @@ onMounted(async () => {
   }
   spread.value = saved.spreadType
   question.value = saved.question
-  cardWidth.value = computeCardWidth(saved.spreadType, board.value.clientWidth, board.value.clientHeight)
   skipped.value = prefersReducedMotion.value
   await nextTick()
-  if (!active) return
+  if (!active || !board.value) return
+  const { clientWidth: width, clientHeight: height } = board.value
+  cardWidth.value = computeCardWidth(saved.spreadType, width, height)
+  // Fit the whole fan between the question and controls, regardless of the final spread.
+  const top = headingBottom()
+  const bottom = controls.value?.offsetTop ?? height
+  const room = Math.max(0, bottom - top)
+  centerY.value = top + room / 2
+  deckWidth.value = Math.min(154, width * .272, room * .37)
+  dialSize.value = room * .86
 
   const { cardsPromise, donePromise } = auth.isAuthenticated
     ? store.createStream(saved.spreadType, saved.question, abort.signal, saved.questionWarningAcknowledged)
@@ -168,20 +193,30 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main ref="board" class="reading-board">
-    <header>
+  <main ref="board" class="reading-board" :data-stage="skipped ? 'waiting' : stage"
+    :style="{ '--deck-center': centerY + 'px', '--dial-size': dialSize + 'px' }">
+    <ReadingSky v-if="!skipped" />
+    <header ref="heading">
       <p class="question-ribbon">{{ question }}</p>
       <h1 role="status">{{ status }}</h1>
     </header>
     <div v-if="stage !== 'shuffling' && !skipped" class="cards-layer" aria-hidden="true">
       <div v-for="i in spread" :key="i" :ref="el => setCardRef(el as Element, i - 1)" class="card-slot">
-        <CardFlip :card="revealed?.cards[i - 1]" :face-up="flipped >= i" :width="cardWidth" />
+        <div class="card-flight">
+          <svg class="stardust" viewBox="0 0 100 165" fill="currentColor">
+            <path d="M7-13Q8-4 14-4Q8-3 7 5Q6-3 0-4Q6-4 7-13M88 156Q89 167 97 167Q89 168 88 178Q87 168 79 167Q87 167 88 156" />
+            <circle cx="22" cy="-10" r="1.6" /><circle cx="39" cy="-5" r="1" />
+            <circle cx="79" cy="176" r="1.3" /><circle cx="65" cy="169" r="1.8" />
+            <circle cx="97" cy="153" r="1.5" /><circle cx="5" cy="146" r="1.8" />
+          </svg>
+          <CardFlip :card="revealed?.cards[i - 1]" :face-up="flipped >= i" :width="cardWidth" />
+        </div>
       </div>
     </div>
     <div v-else class="center" aria-hidden="true">
-      <CardDeck ref="deckRef" :size="cardWidth" disabled />
+      <CardDeck :key="skipped ? 'still' : 'shuffling'" ref="deckRef" :size="deckWidth" :shuffling="!skipped" disabled />
     </div>
-    <div class="reading-controls">
+    <div ref="controls" class="reading-controls">
       <template v-if="!skipped">
         <button type="button" class="sound" :aria-label="muted ? 'Включить звук' : 'Отключить звук'" @click="muted = !muted">
           <VolumeX v-if="muted" :size="19" aria-hidden="true" />
@@ -219,7 +254,22 @@ header { top: clamp(1.15rem, 5vh, 3rem); }
 }
 h1 { color: var(--gold); font-size: clamp(1.2rem, 4vw, 2rem); line-height: 1.2; }
 .center, .cards-layer { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.center { top: var(--deck-center); bottom: auto; translate: 0 -50%; }
 .card-slot { position: absolute; top: 0; left: 0; }
+.card-flight { position: relative; }
+.stardust {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  opacity: 0;
+  color: #ffda92;
+  filter: drop-shadow(0 0 4px #ffb85b);
+}
+.reading-sky { transition: opacity .55s, scale .8s cubic-bezier(.17,.72,.28,1); }
+[data-stage=dealing] .reading-sky { scale: 1.1; opacity: .7; }
+[data-stage=flipping] .reading-sky { scale: 1.17; opacity: .9; }
 .reading-controls {
   bottom: max(1.2rem, env(safe-area-inset-bottom));
   display: flex;

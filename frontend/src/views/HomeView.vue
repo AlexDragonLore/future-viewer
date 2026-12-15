@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useTextareaAutosize } from '@vueuse/core'
 import { ArrowRight, BriefcaseBusiness, Check, ChevronDown, Compass, Copy, Heart, History, MoonStar, Sparkles, Sun, X } from 'lucide-vue-next'
 import DeckIllustration from '@/components/cards/DeckIllustration.vue'
 import ReadingExample from '@/components/ReadingExample.vue'
@@ -48,7 +49,11 @@ const guestExpiry = computed(() => guest.value && new Date(guest.value.expiresAt
   day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
 }))
 const { dailyQuestion, nextReset } = useReadingDay()
-const input = ref<HTMLTextAreaElement | null>(null)
+const input = ref<HTMLTextAreaElement>()
+const examplesOpen = ref(false)
+if (typeof CSS === 'undefined' || !CSS.supports?.('field-sizing', 'content')) {
+  useTextareaAutosize({ element: input, input: question })
+}
 const copyStatus = ref<'idle' | 'copying' | 'copied' | 'manual'>('idle')
 const alternative = ref('')
 const prompts = computed(() => [
@@ -84,7 +89,13 @@ async function copyQuestion() {
 function fillQuestion(text: string) {
   clearHints()
   question.value = text
+  examplesOpen.value = false
   nextTick(() => input.value?.focus())
+}
+
+function toggleExamples() {
+  examplesOpen.value = !examplesOpen.value
+  alternative.value = ''
 }
 
 function tryPrompt(text: string) {
@@ -97,7 +108,6 @@ function tryPrompt(text: string) {
 
 function spreadAccess(type: SpreadType) {
   if (!auth.subscription || auth.subscriptionLoading) return ''
-  if (auth.isSubscribed) return 'Включено'
   if (auth.canCreateReading && (type === SpreadType.SingleCard || type === SpreadType.ThreeCard && auth.canCreateIntroReading)) return 'Бесплатно'
   return 'Платно'
 }
@@ -122,6 +132,7 @@ onBeforeUnmount(() => {
 })
 watch(() => auth.userId, () => {
   question.value = ''
+  examplesOpen.value = false
   clearHints()
   guest.value = getGuestContinuation()
   spreadType.value = SpreadType.ThreeCard
@@ -198,8 +209,7 @@ const canBegin = computed(() => {
 
 const badgeText = computed(() => {
   if (!auth.isAuthenticated) return null
-  if (auth.subscriptionLoading) return '…'
-  if (auth.isSubscribed) return 'Pro · Доступ активен'
+  if (auth.isSubscribed || auth.subscriptionLoading) return null
   if (auth.canCreateIntroReading) return 'Первый расклад: 3 карты бесплатно'
   const s = auth.subscription
   if (!s) return null
@@ -287,16 +297,22 @@ async function begin() {
 </script>
 
 <template>
-  <main class="home-page" :class="{ account: auth.isAuthenticated }">
+  <main class="home-page" :class="{ account: auth.isAuthenticated, pro: auth.isSubscribed }">
     <div class="workspace">
       <header class="home-intro">
-        <p class="eyebrow">
+        <p v-if="!auth.isAuthenticated" class="eyebrow">
           <MoonStar :size="16" aria-hidden="true" />
           Таро онлайн <span>·</span> 18+
         </p>
         <h1 v-if="continuing">Расклад <em>уже ждёт</em></h1>
         <h1 v-else-if="!auth.isAuthenticated">Открой свой <em>расклад</em></h1>
-        <h1 v-else>Твой <em>расклад</em></h1>
+        <div v-else class="account-title">
+          <h1>Твой <em>расклад</em></h1>
+          <span v-if="auth.isSubscribed" class="subscription-badge pro-badge">
+            <Sparkles :size="13" aria-hidden="true" /> Pro<span class="sr-only"> · Доступ активен</span>
+          </span>
+          <RouterLink to="/history"><History :size="17" aria-hidden="true" /><span>История</span></RouterLink>
+        </div>
         <p v-if="continuing" class="lead">
           Три карты уже открыты. В этом браузере можно вернуться к толкованию до {{ guestExpiry }}.
         </p>
@@ -304,12 +320,9 @@ async function begin() {
           Три карты и начало толкования ИИ — бесплатно, без регистрации.
           Чтобы дочитать, создай аккаунт и подтверди почту.
         </p>
-        <div v-else class="account-row">
-          <span v-if="badgeText" class="subscription-badge">
-            <Sparkles :size="16" aria-hidden="true" /> {{ badgeText }}
-          </span>
-          <RouterLink to="/history"><History :size="16" aria-hidden="true" /> История</RouterLink>
-        </div>
+        <span v-else-if="badgeText" class="subscription-badge">
+          <Sparkles :size="15" aria-hidden="true" /> {{ badgeText }}
+        </span>
       </header>
 
       <button v-if="auth.isAuthenticated && guest" type="button" class="pending-link text-left"
@@ -328,7 +341,7 @@ async function begin() {
             @click="selectSpread(spread.type)"
           >
             <span>{{ spread.label }}</span>
-            <small>{{ spreadAccess(spread.type) }}</small>
+            <small v-if="!auth.isSubscribed">{{ spreadAccess(spread.type) }}</small>
           </button>
         </div>
         <p v-if="auth.subscription && !auth.isSubscribed && !auth.subscriptionLoading" class="policy" data-testid="free-reading-policy">
@@ -345,9 +358,13 @@ async function begin() {
       <section v-if="!continuing" class="composer">
         <div class="label-row">
           <label for="reading-question">{{ auth.isAuthenticated ? 'Вопрос' : 'Твой вопрос' }}</label>
-          <span id="reading-question-count" class="counter">
+          <span id="reading-question-count" class="counter" :class="{ 'sr-only': auth.isAuthenticated && question.length < 1000 }">
             {{ question.length.toLocaleString('ru-RU') }} / {{ maxQuestionLength.toLocaleString('ru-RU') }}
           </span>
+          <button v-if="auth.isAuthenticated" type="button" class="prompt-toggle"
+            :aria-expanded="examplesOpen" aria-controls="question-examples" :disabled="validatingQuestion" @click="toggleExamples">
+            Примеры <ChevronDown :size="15" aria-hidden="true" />
+          </button>
         </div>
         <textarea
           id="reading-question"
@@ -367,7 +384,8 @@ async function begin() {
         <p v-if="questionTooLong" id="reading-question-length-error" class="hint-box warning" role="alert">
           Сократи вопрос до {{ maxQuestionLength.toLocaleString('ru-RU') }} символов.
         </p>
-        <div class="prompts" role="group" aria-label="Примеры вопросов по темам">
+        <div v-show="!auth.isAuthenticated || examplesOpen" id="question-examples"
+          class="prompts" role="group" aria-label="Примеры вопросов по темам">
           <button v-for="prompt in prompts" :key="prompt.label" type="button" :disabled="validatingQuestion"
             :aria-pressed="question === prompt.text || alternative === prompt.text"
             @click="tryPrompt(prompt.text)">
@@ -439,6 +457,7 @@ async function begin() {
       <template v-if="auth.isAuthenticated">
         <details v-if="currentSpreadMeta && currentDeckMeta" class="learn">
           <summary>О раскладе и колоде <ChevronDown :size="16" aria-hidden="true" /></summary>
+          <div class="eyebrow">Таро онлайн · 18+</div>
           <div data-testid="home-spread-blurb">
             <RouterLink :to="currentSpreadMeta.seoPath">{{ currentSpreadMeta.label }} →</RouterLink>
             <p>{{ currentSpreadMeta.shortDescription }}</p>
@@ -484,7 +503,7 @@ h1 em { font-weight: 400; color: var(--gold); }
 .art { text-align: center; }
 .art .deck-art { max-width: 35rem; margin-inline: auto; }
 .composer { margin-top: .5rem; }
-.label-row, .account-row {
+.label-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -498,8 +517,10 @@ h1 em { font-weight: 400; color: var(--gold); }
 textarea {
   display: block;
   width: 100%;
-  min-height: 5.65rem;
-  height: 6rem;
+  field-sizing: content;
+  min-height: 6rem;
+  max-height: clamp(15rem, 42svh, 30rem);
+  overflow-y: auto;
   padding: .9rem 1rem;
   font-size: 1rem;
   color: var(--ink);
@@ -540,7 +561,7 @@ textarea:focus { border-color: var(--gold); background: #251d35; outline: 3px so
   line-height: 1.55;
   margin-top: .8rem;
 }
-.subscription-badge, .account-row a, summary, .hint-box button {
+.subscription-badge, .account-title a, summary, .hint-box button {
   display: inline-flex;
   align-items: center;
   gap: .45rem;
@@ -549,11 +570,52 @@ textarea:focus { border-color: var(--gold); background: #251d35; outline: 3px so
 .pro-preview { overflow-wrap: anywhere; }
 .checkout-draft { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .75rem; }
 .checkout-draft button { color: var(--gold); display: inline-flex; gap: .4rem; align-items: center; min-height: 44px; }
-.account .home-intro h1 { font-size: clamp(2.6rem, 5vw, 4rem); }
+.account-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .55rem;
+  margin-bottom: .55rem;
+}
+.account .account-title h1 { margin: 0; font-size: clamp(2rem, 3.65vw, 3.2rem); }
+.account-title a {
+  margin-left: auto;
+  min-height: 44px;
+  min-width: 44px;
+  justify-content: center;
+  font-size: .88rem;
+}
+.account .home-intro { text-align: left; }
+.subscription-badge { font-size: .84rem; }
+.subscription-badge.pro-badge {
+  gap: .3rem;
+  border-radius: 999px;
+  color: #ffda9d;
+  background: #e8ad6020;
+  padding: .2rem .52rem;
+  font-size: .75rem;
+  font-weight: 600;
+}
+.account .label-row { justify-content: flex-start; margin: 0 0 .22rem; }
+.prompt-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .32rem;
+  color: var(--gold);
+  font-size: .84rem;
+  min-height: 44px;
+  margin-left: auto;
+}
+.prompt-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
 .account .workspace { gap: .8rem; }
 .pending-link { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .7rem 1rem; border-radius: .75rem; background: #eab97613; border: 1px solid #f3c88433; font-size: .92rem; }
 .pending-link small { display: block; color: var(--subtle); font-size: .8rem; margin-top: .2rem; }
-.account .composer { margin-top: .25rem; }
+.account .composer { margin-top: 0; }
+.account textarea {
+  min-height: clamp(10rem, 24svh, 14rem);
+  padding: .95rem 1rem;
+  line-height: 1.55;
+}
 .subscription-badge { color: #dac5f1; }
 a, summary, .hint-box button { color: var(--gold); }
 a:hover, summary:hover, .hint-box button:hover { color: #fff0d9; }
@@ -585,6 +647,29 @@ details[open] summary svg { transform: rotate(180deg); }
 .spread-option:hover { border-color: #e9c99794; }
 .spread-option.active { background: #e1b1781a; border-color: var(--gold); }
 .spread-option.active small { color: var(--gold); }
+.pro .spreads {
+  padding: .25rem;
+  border-radius: 14px;
+  gap: .15rem;
+  background: #0e091c80;
+  box-shadow: inset 0 0 0 1px #e6cef921;
+}
+.pro .spread-option {
+  min-height: 44px;
+  border-color: transparent;
+  border-radius: 10px;
+  color: #d3c7e0;
+  background: transparent;
+  padding: .45rem .15rem;
+  font-size: clamp(.8rem, 3.45vw, .93rem);
+}
+.pro .spread-option:hover { color: var(--ink); background: #ffffff09; }
+.pro .spread-option.active {
+  color: #ffe1ad;
+  background: linear-gradient(120deg, #67496399, #6e503f77);
+  border-color: #efbf8780;
+  box-shadow: 0 2px 6px #0f081755;
+}
 .hint-box {
   color: var(--ink);
   padding: .75rem 1rem;
@@ -609,8 +694,12 @@ details[open] summary svg { transform: rotate(180deg); }
   .home-page { padding: .95rem 0; }
   .workspace { gap: .7rem; }
   .home-intro h1 { font-size: 4.12rem; margin-block: .4rem .8rem; }
-  textarea { min-height: 5rem; height: 5rem; }
+  textarea { min-height: 5rem; }
   .guest-paid-offer { margin-top: .55rem; }
+}
+@media (min-width: 1021px) {
+  /* Desktop navigation already shows the status and history link. */
+  .account-title .pro-badge, .account-title a { display: none; }
 }
 @media (max-width: 1080px) and (min-width: 861px) {
   .home-page { grid-template-columns: 1.18fr 1fr; gap: 1rem; width: 92%; }
@@ -626,7 +715,11 @@ details[open] summary svg { transform: rotate(180deg); }
     padding: 1.2rem 0 1.8rem;
     min-height: auto;
   }
-  .home-page.account { flex-direction: column; padding-top: 1.8rem; }
+  .home-page.account { flex-direction: column; padding-top: clamp(1rem, 3.5svh, 2rem); }
+  textarea { resize: none; }
+  .account .workspace { gap: .85rem; }
+  .account .primary-action { margin-top: .3rem; }
+  .account textarea { min-height: clamp(10rem, 26svh, 15rem); }
   .account .deck-art { display: none; }
   .art { width: 100%; }
   .art .deck-art { width: min(66%, 29svh); }
@@ -634,20 +727,21 @@ details[open] summary svg { transform: rotate(180deg); }
   .workspace { gap: .95rem; width: 100%; }
   .home-intro { text-align: center; }
   .eyebrow { justify-content: center; font-size: .66rem; }
-  .home-intro h1, .account .home-intro h1 {
+  .home-intro h1 {
     font-size: clamp(1.95rem, 8.65vw, 3rem);
     margin: .5rem 0 .75rem;
     letter-spacing: -.04em;
     line-height: 1.1;
   }
+  .account .account-title h1 { font-size: clamp(1.7rem, 8vw, 2.45rem); }
+  .account-title a { font-size: .82rem; gap: .35rem; }
+  .account-title { column-gap: .45rem; }
   .lead { font-size: .94rem; line-height: 1.5; text-wrap: balance; }
   .prompts { gap: .4rem; }
   .prompts button { padding-inline: .6rem; font-size: .78rem; min-height: 40px; }
   .guest-paid-offer { font-size: .77rem; }
   .spread-option { font-size: .82rem; padding-inline: .2rem; }
   .spread-option small { font-size: .72rem; }
-  .account-row { font-size: .8rem; }
-  .account-row a { min-height: 40px; }
 }
 @media (max-width: 489px) {
   .prompts { display: grid; grid-template-columns: repeat(4, 1fr); gap: .38rem; }
@@ -655,7 +749,7 @@ details[open] summary svg { transform: rotate(180deg); }
   .prompts button svg { width: 17px; height: 17px; }
   .composer { margin-top: 0; }
   .policy { font-size: .76rem; margin-top: .55rem; }
-  textarea { min-height: 4.8rem; height: 5rem; padding: .75rem; }
+  textarea { min-height: 5rem; padding: .75rem; }
 }
 @media (max-height: 750px) and (max-width: 860px) {
   .home-page { padding-top: .35rem; gap: .35rem; }
@@ -664,6 +758,9 @@ details[open] summary svg { transform: rotate(180deg); }
 @media (max-width: 350px) {
   .home-page { width: calc(100% - 1.4rem); }
   .spreads { gap: .35rem; }
+  .account-title { gap: .35rem; }
+  .account-title a span { position: absolute; width: 1px; overflow: hidden; clip-path: inset(50%); }
+  .pro .spread-option { font-size: .77rem; }
   .prompts button { font-size: .68rem; }
   .home-intro h1 { font-size: 1.8rem; }
 }
@@ -679,7 +776,8 @@ details[open] summary svg { transform: rotate(180deg); }
   .home-page:not(.account) .art :deep(.open-example) { min-height: 44px; }
   .home-intro h1 { margin-block: .2rem .4rem; }
   .lead { font-size: .87rem; }
-  textarea { min-height: 4.25rem; height: 4.25rem; padding: .6rem .8rem; }
+  textarea { min-height: 4.25rem; padding: .6rem .8rem; }
   .prompts { margin-top: .5rem; }
 }
+
 </style>

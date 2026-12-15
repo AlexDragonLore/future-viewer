@@ -131,3 +131,55 @@ test('guest still sees the compact paid option under the free card button', asyn
   await page.screenshot({ path: testInfo.outputPath('guest-compact-offer-mobile.png') })
   expect(mutations).toEqual([])
 })
+
+test('Pro gives the question room, grows with the draft and keeps examples optional', async ({ page }, testInfo) => {
+  const mutations = await openHome(page, { authenticated: true, active: true })
+  const field = page.getByRole('textbox', { name: 'Вопрос', exact: true })
+  const start = page.getByRole('button', { name: 'Начать расклад', exact: true })
+  const examples = page.getByRole('button', { name: 'Примеры', exact: true })
+  await field.fill('')
+  await field.blur()
+  await expect(page.getByText('Включено', { exact: true })).toHaveCount(0)
+  await expect(page.locator('.spread-option')).toHaveCount(3)
+  await expect(page.getByRole('button', { name: 'Работа' })).toBeHidden()
+  await expect(examples).toHaveAttribute('aria-expanded', 'false')
+  for (const [width, height] of [[320, 568], [360, 746], [390, 844], [430, 932], [1280, 720]]) {
+    await page.setViewportSize({ width, height })
+    const size = await field.evaluate(el => ({
+      height: el.clientHeight, overflow: el.scrollHeight - el.clientHeight,
+      horizontal: document.documentElement.scrollWidth - innerWidth,
+    }))
+    expect(size.height).toBeGreaterThanOrEqual(145)
+    expect(size.overflow).toBeLessThanOrEqual(1)
+    expect(size.horizontal).toBeLessThanOrEqual(0)
+    await expect(start).toBeInViewport({ ratio: 1 })
+    if (width === 360 || width === 1280) {
+      await page.screenshot({ path: testInfo.outputPath('pro-' + width + '.png') })
+    }
+  }
+  await page.setViewportSize({ width: 360, height: 746 })
+  const baseHeight = await field.evaluate(el => el.clientHeight)
+  await field.fill('Что стоит попробовать?\n'.repeat(12))
+  await expect.poll(() => field.evaluate(el => el.clientHeight)).toBeGreaterThan(baseHeight)
+  await field.fill('я'.repeat(20_000))
+  await expect(field).toHaveValue('я'.repeat(20_000))
+  await expect(page.locator('#reading-question-count')).toHaveText(/20\s*000\s*\/\s*20\s*000/)
+  expect(await field.evaluate(el => el.clientHeight)).toBeLessThan(400)
+  const draft = 'Как обсудить новый проект с командой?'
+  await field.fill(draft)
+  await expect.poll(() => field.evaluate(el => el.clientHeight)).toBe(baseHeight)
+  await page.getByRole('button', { name: 'Кельтский крест' }).click()
+  await examples.click()
+  await expect(examples).toHaveAttribute('aria-expanded', 'true')
+  await page.getByRole('button', { name: 'Работа' }).click()
+  await expect(field).toHaveValue(draft)
+  await page.getByRole('button', { name: 'Отмена', exact: true }).click()
+  await expect(field).toHaveValue(draft)
+  await page.getByRole('button', { name: 'Выбор' }).click()
+  await page.getByRole('button', { name: 'Заменить вопрос' }).click()
+  await expect(field).toHaveValue(/два варианта/)
+  await expect(field).toBeFocused()
+  await expect(examples).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByRole('button', { name: 'Кельтский крест' })).toHaveAttribute('aria-pressed', 'true')
+  expect(mutations).toEqual([])
+})

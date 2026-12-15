@@ -297,3 +297,29 @@ test('Pro can accept a soft suggestion once, with contact details removed before
   expect(calls.stream).toBe(1)
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain('test@example.org')
 })
+
+test('changing to reduced motion stops the ceremony and waits for the same guest reading', async ({ page }) => {
+  const calls = await setup(page)
+  let release!: () => void
+  const pause = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/readings/guest', async route => {
+    await pause
+    await route.fallback()
+  })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/')
+  await page.getByTestId('accept-necessary').click()
+  await question(page).fill(previewReading.question)
+  await start(page).click()
+  await expect(page.locator('.reading-sky')).toBeVisible()
+  await expect(page.locator('.card-slot')).toHaveCount(3)
+  await expect(page.locator('.card-front:visible')).toHaveCount(0)
+  await expect(page.locator('.card-back:visible')).toHaveCount(3)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(page.getByRole('button', { name: 'Пропустить анимацию' })).toHaveCount(0)
+  await expect(page.locator('.reading-sky, .card-slot')).toHaveCount(0)
+  await expect(page.getByText('Готовлю толкование…')).toBeVisible()
+  release()
+  await expect(page.getByTestId('guest-unlock')).toBeVisible()
+  expect(calls.guest).toBe(1)
+})

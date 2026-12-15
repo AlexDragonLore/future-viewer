@@ -2,6 +2,8 @@ import gsap from 'gsap'
 
 export interface DealTarget {
   el: HTMLElement
+  initialScale: number
+  headroom: number
   to: { x: number; y: number }
   from: { x: number; y: number }
 }
@@ -15,58 +17,38 @@ export function dealCards(targets: DealTarget[], onComplete?: () => void): gsap.
     defaults: { force3D: true, overwrite: 'auto' },
   })
 
-  targets.forEach((t, i) => {
-    gsap.set(t.el, {
-      x: t.from.x,
-      y: t.from.y,
-      scale: 0.82,
-      rotation: 0,
-      opacity: 0,
-      force3D: true,
-      willChange: 'transform, opacity',
-    })
+  targets.forEach(({ el, from, to, initialScale, headroom }, i) => {
+    const at = i * .135
+    const dx = to.x - from.x
+    const dy = to.y - from.y
+    const side = Math.sign(dx) || (i % 2 ? -1 : 1)
+    // Keep the arc inside the board even for a short landscape viewport.
+    const lift = Math.min(72, Math.max(0, headroom) * .72)
+    const flight = el.querySelector<HTMLElement>('.card-flight')
+    const dust = el.querySelector<SVGElement>('.stardust')
 
-    const horizontalSpread = Math.min(72, Math.abs(t.to.x - t.from.x) * 0.25 + 18)
-    const direction = i % 2 === 0 ? 1 : -1
-    const midX = (t.from.x + t.to.x) / 2 + direction * horizontalSpread * 0.5
-    const arc = Math.max(48, Math.min(118, Math.abs(t.to.y - t.from.y) * 0.45 + 56))
-    const midY = Math.min(t.from.y, t.to.y) - arc
+    gsap.set(el, { ...from, scale: initialScale, zIndex: targets.length - i, opacity: 0, willChange: 'transform' })
+    tl.set(el, { opacity: 1 }, Math.max(0, at - .135))
+      .to(el, { ...to, scale: 1, duration: .76, ease: 'sine.inOut' }, at)
 
-    tl.to(
-      t.el,
-      {
-        keyframes: [
-          {
-            x: midX,
-            y: midY,
-            scale: 1.04,
-            rotation: direction * 5,
-            duration: 0.36,
-            ease: 'sine.out',
-          },
-          {
-            x: t.to.x,
-            y: t.to.y,
-            scale: 1,
-            rotation: 0,
-            duration: 0.42,
-            ease: 'sine.inOut',
-          },
-        ],
-        opacity: 1,
-      },
-      i * 0.135,
-    )
+    // The slot travels to its exact destination while the card banks and settles.
+    if (flight) {
+      tl.to(flight, {
+        x: side * Math.min(16, lift * .3), y: -lift,
+        rotation: side * 7, scale: 1.055,
+        duration: .38, ease: 'power1.out', yoyo: true, repeat: 1,
+      }, at)
+    }
+    if (dust) {
+      tl.to(dust, { opacity: 1, duration: .15 }, at)
+        .to(dust, {
+          x: -dx * .38 - side * 10, y: -dy * .33 + lift * .62,
+          scale: 1.15, rotation: -side * 12, duration: .62, ease: 'sine.inOut',
+        }, at)
+        .to(dust, { opacity: 0, duration: .29 }, at + .45)
+    }
   })
 
-  return tl
-}
-
-export function flipCards(cards: HTMLElement[]): gsap.core.Timeline {
-  const tl = gsap.timeline()
-  cards.forEach((el, i) => {
-    tl.call(() => el.classList.add('is-flipped'), [], i * 0.35)
-  })
   return tl
 }
 
@@ -79,8 +61,21 @@ export function shuffleDeck(el: HTMLElement, onComplete?: () => void): gsap.core
     },
     defaults: { force3D: true, overwrite: 'auto' },
   })
-  tl.to(el, { rotate: 360, duration: 1.05, ease: 'sine.inOut' })
-    .to(el, { y: -12, duration: 0.53, yoyo: true, repeat: 1, ease: 'sine.inOut' }, 0)
-    .to(el, { scale: 1.045, duration: 0.53, yoyo: true, repeat: 1, ease: 'sine.inOut' }, 0)
+  const left = el.querySelector<HTMLElement>('.deck-card-3')
+  const right = el.querySelector<HTMLElement>('.deck-card-2')
+  const reach = el.clientWidth * .6
+
+  // Fan the pack about its lower edge, then gather it at the deal origin.
+  tl.to(el, { y: -9, scale: 1.045, duration: .52, repeat: 1, yoyo: true, ease: 'sine.inOut' }, 0)
+  for (const [card, sign] of [[left, -1], [right, 1]] as const) {
+    if (!card) continue
+    gsap.set(card, { transformOrigin: '50% 85%' })
+    tl.to(card, {
+      x: sign * reach, y: 7, rotation: sign * 21, opacity: 1,
+      duration: .58, ease: 'power2.out',
+    }, 0).to(card, {
+      x: 0, y: 0, rotation: 0, duration: .43, ease: 'power2.inOut',
+    }, .61)
+  }
   return tl
 }
