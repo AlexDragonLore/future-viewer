@@ -53,7 +53,7 @@ const rules: Array<{
 
 const emailPattern = /(?<![A-Z0-9._%+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/iu
 const phonePattern = /(?:^|\D)(?:\+?7|8)[\s()-]*\d{3}[\s()-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}(?:\D|$)/u
-const documentPattern = /(?:паспорт|снилс|инн|номер карты|cvv|cvc|банковск.{0,8}сч[её]т|\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b)/iu
+const documentPattern = /(?:паспорт|снилс|(?<!\p{L})инн(?!\p{L})|номер карты|cvv|cvc|банковск.{0,8}сч[её]т|\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b)/iu
 const addressPattern = /(?:улиц|проспект|переулок|шоссе|дом|квартир)[а-яё.\s-]{0,24}\d+/iu
 const accountPattern = /(?:(?:telegram|телеграм|аккаунт|username|профиль)\s*[:@]\s*@?[a-z0-9_]{3,}|(?<![\p{L}\p{N}])@[a-z0-9_]{3,32}(?![\p{L}\p{N}_]))/iu
 

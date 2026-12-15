@@ -150,7 +150,7 @@ describe('ResultView', () => {
     expect(safeMarkdown).toHaveBeenCalledTimes(1)
   })
 
-  it('bounds parsing during dense SSE updates and flushes the final text immediately', async () => {
+  it('bounds parsing during dense updates and finishes a buffered reply without a final jump', async () => {
     const { wrapper } = await mountResult({ ...sample, interpretation: null }, () => {
       useReadingStore().cardsReady = true
     })
@@ -166,12 +166,197 @@ describe('ResultView', () => {
     store.streamingText += 'ФИНАЛЬНЫЙ ФРАГМЕНТ <img src=x onerror=alert(1)> [bad](javascript:alert(1))'
     store.streamingDone = true
     await flushPromises()
-    expect(wrapper.get('.prose-mystic').text()).toContain('ФИНАЛЬНЫЙ ФРАГМЕНТ')
+    const prose = wrapper.get('.prose-mystic')
+    const atDone = prose.text()
+    expect(atDone).not.toContain('ФИНАЛЬНЫЙ ФРАГМЕНТ')
+    await vi.advanceTimersByTimeAsync(350)
+    expect(prose.text().length).toBeGreaterThan(atDone.length)
+    expect(prose.text()).not.toContain('ФИНАЛЬНЫЙ ФРАГМЕНТ')
+    await vi.advanceTimersByTimeAsync(12_000)
+    expect(prose.text()).toContain('ФИНАЛЬНЫЙ ФРАГМЕНТ')
     expect(wrapper.find('.caret').exists()).toBe(false)
     expect(wrapper.get('.prose-mystic').html()).not.toMatch(/<img|onerror|javascript:/)
     const completedParses = vi.mocked(safeMarkdown).mock.calls.length
     await vi.advanceTimersByTimeAsync(500)
     expect(safeMarkdown).toHaveBeenCalledTimes(completedParses)
+  })
+
+  it('shows the first words before the network finishes and handles a late burst with safe formatting', async () => {
+    const { wrapper } = await mountResult({ ...sample, interpretation: null }, () => {
+      useReadingStore().cardsReady = true
+    })
+    const store = useReadingStore()
+    const prose = wrapper.get('.prose-mystic')
+    store.streamingText = '## Первая карта\n\n**Звезда** 🌟 подсказывает'
+    await vi.advanceTimersByTimeAsync(240)
+    expect(prose.text()).toContain('Первая карта')
+    expect(prose.text()).not.toContain('**')
+    await vi.advanceTimersByTimeAsync(900)
+    expect(prose.get('strong').text()).toBe('Звезда')
+    expect(prose.text()).toContain('🌟 подсказывает')
+    expect(wrapper.find('[role="status"]').exists()).toBe(true)
+    const first = prose.text()
+    store.streamingText += ' начать с малого. <img src=x onerror=alert(1)> Не спеши и послушай себя. '.repeat(5) + 'Финал.'
+    store.streamingDone = true
+    await vi.advanceTimersByTimeAsync(200)
+    expect(prose.text().startsWith(first)).toBe(true)
+    expect(prose.text()).not.toContain('Финал.')
+    expect(prose.html()).not.toMatch(/<img|onerror|�|\*\*/)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(prose.text()).toContain('Финал.')
+    expect(prose.findAll('strong')).toHaveLength(1)
+    expect(prose.html()).not.toMatch(/<img|onerror|�/)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('waits briefly for words split across packets without flashing Markdown punctuation', async () => {
+    const { wrapper } = await mountResult({ ...sample, interpretation: null }, () => {
+      useReadingStore().cardsReady = true
+    })
+    const store = useReadingStore()
+    const prose = wrapper.get('.prose-mystic')
+    store.streamingText = 'Карта **Зве'
+    await vi.advanceTimersByTimeAsync(140)
+    expect(prose.text()).toBe('Карта')
+    store.streamingText += 'зда** предлага'
+    await vi.advanceTimersByTimeAsync(145)
+    expect(prose.text()).toBe('Карта Звезда')
+    expect(prose.get('strong').text()).toBe('Звезда')
+    store.streamingText += 'ет заметить **маленький ша'
+    await vi.advanceTimersByTimeAsync(500)
+    expect(prose.text()).toContain('предлагает заметить')
+    expect(prose.text()).not.toContain('**')
+    store.streamingText += 'г** рядом с собой.'
+    store.streamingDone = true
+    await vi.advanceTimersByTimeAsync(1800)
+    expect(prose.text()).toBe('Карта Звезда предлагает заметить маленький шаг рядом с собой.')
+    expect(prose.findAll('strong').map(item => item.text())).toEqual(['Звезда', 'маленький шаг'])
+    wrapper.unmount()
+  })
+
+  it('keeps the reveal of a very large burst bounded and parses the formatted snapshot once', async () => {
+    const { wrapper } = await mountResult({ ...sample, interpretation: null }, () => {
+      useReadingStore().cardsReady = true
+    })
+    const store = useReadingStore()
+    const prose = wrapper.get('.prose-mystic')
+    store.streamingText = 'Первый шаг. ' + 'Что для тебя важно? '.repeat(1000) + 'Последний шаг.'
+    store.streamingDone = true
+    await vi.advanceTimersByTimeAsync(400)
+    expect(prose.text()).toContain('Первый шаг.')
+    expect(prose.text()).not.toContain('Последний шаг.')
+    await vi.advanceTimersByTimeAsync(14_000)
+    expect(prose.text()).toBe(store.streamingText)
+    expect(prose.find('span').exists()).toBe(false)
+    expect(safeMarkdown).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('shows the available words on request, then keeps receiving without restarting the flow', async () => {
+    const { wrapper } = await mountResult({ ...sample, interpretation: null }, () => {
+      useReadingStore().cardsReady = true
+      enableFreeAccountCheckout()
+    })
+    const store = useReadingStore()
+    store.streamingText = 'Твой ориентир. '.repeat(40) + 'Последнее слово.'
+    await vi.advanceTimersByTimeAsync(200)
+    expect(wrapper.get('.prose-mystic').text()).not.toContain('Последнее слово.')
+    await wrapper.get('[data-testid="show-immediately"]').trigger('click')
+    expect(wrapper.get('.prose-mystic').text()).toBe(store.streamingText)
+    expect(wrapper.find('[data-testid="result-paid-offer"]').exists()).toBe(false)
+    store.streamingText += ' Ещё одна мысль. '.repeat(12) + 'Конец ответа.'
+    store.streamingDone = true
+    await flushPromises()
+    expect(wrapper.get('.prose-mystic').text()).toBe(store.streamingText)
+    expect(wrapper.find('[data-testid="show-immediately"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="result-paid-offer"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('does not keep playing partial text through an error or into another reading', async () => {
+    const { wrapper } = await mountResult({ ...sample, interpretation: null }, () => {
+      useReadingStore().cardsReady = true
+    })
+    const store = useReadingStore()
+    store.streamingText = 'Фрагмент ответа. '.repeat(30) + 'Обрыв.'
+    await vi.advanceTimersByTimeAsync(150)
+    expect(wrapper.get('.prose-mystic').text()).not.toContain('Обрыв.')
+    store.error = 'Сеть пропала'
+    store.streamingDone = true
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('Ответ получен не полностью')
+    expect(wrapper.get('.prose-mystic').text()).toBe(store.streamingText)
+    store.reset()
+    store.current = { ...sample, id: 'r2', interpretation: 'Другой ответ.' }
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(wrapper.get('.prose-mystic').text()).toBe('Другой ответ.')
+    wrapper.unmount()
+  })
+
+  it('shows NDJSON from an open HTTP response before done, including UTF-8 split between reads', async () => {
+    const { wrapper } = await mountResult(null, enableFreeAccountCheckout)
+    const store = useReadingStore()
+    vi.spyOn(useAuthStore(), 'refreshSubscription').mockResolvedValue(undefined)
+    let stream!: ReadableStreamDefaultController<Uint8Array>
+    const body = new ReadableStream<Uint8Array>({ start(controller) { stream = controller } })
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body))
+    const packet = (event: unknown) => new TextEncoder().encode(JSON.stringify(event) + '\n')
+    const { cardsPromise, donePromise } = store.createStream(sample.spreadType, sample.question)
+    stream.enqueue(packet({ type: 'cards', reading: { ...sample, interpretation: null } }))
+    await cardsPromise
+    const start = packet({ type: 'chunk', delta: 'Первый ответ 🌟 уже здесь. ' })
+    const cut = start.indexOf(0xf0) + 2
+    stream.enqueue(start.slice(0, cut))
+    stream.enqueue(start.slice(cut))
+    await vi.advanceTimersByTimeAsync(900)
+    const prose = wrapper.get('.prose-mystic')
+    expect(prose.text()).toBe('Первый ответ 🌟 уже здесь.')
+    expect(store.streamingDone).toBe(false)
+    stream.enqueue(packet({ type: 'chunk', delta: 'Затем приходит ещё одна часть. '.repeat(10) + 'Последние слова.' }))
+    stream.enqueue(packet({ type: 'done' }))
+    stream.close()
+    await donePromise
+    expect(store.streamingDone).toBe(true)
+    expect(prose.text()).not.toContain('Последние слова.')
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(prose.text()).toBe(store.current!.interpretation)
+    expect(fetch).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
+  it('clears the previous answer while the next stream has only cards', async () => {
+    const { wrapper } = await mountResult(sample)
+    const store = useReadingStore()
+    const prose = wrapper.get('.prose-mystic')
+    expect(prose.text()).toBe(sample.interpretation)
+    store.current = { ...sample, id: 'r2', interpretation: null }
+    store.cardsReady = true
+    store.streamingDone = false
+    await flushPromises()
+    expect(prose.text()).toBe('')
+    store.streamingText = 'Другая история. '.repeat(16)
+    await vi.advanceTimersByTimeAsync(150)
+    expect(prose.text()).toContain('Другая')
+    expect(prose.text()).not.toContain(sample.interpretation)
+    wrapper.unmount()
+  })
+
+  it('does not make the reader wait for background timers when leaving the tab', async () => {
+    const { wrapper } = await mountResult({ ...sample, interpretation: null }, () => {
+      useReadingStore().cardsReady = true
+    })
+    const store = useReadingStore()
+    store.streamingText = 'Твой шаг. '.repeat(60) + 'Готово.'
+    store.streamingDone = true
+    await vi.advanceTimersByTimeAsync(150)
+    expect(wrapper.get('.prose-mystic').text()).not.toContain('Готово.')
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(wrapper.get('.prose-mystic').text()).toBe(store.streamingText)
+    expect(wrapper.find('[data-testid="show-immediately"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('keeps following streamed interpretation while new text is typed', async () => {
@@ -186,17 +371,23 @@ describe('ResultView', () => {
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: 700 })
     Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 })
 
-    await mountResult({ ...sample, interpretation: null })
+    const { wrapper } = await mountResult({ ...sample, interpretation: null })
+    const tail = wrapper.get('.stream-tail').element
+    const bounds = vi.spyOn(tail, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 320, 1, 1))
     const store = useReadingStore()
     store.current = { ...sample, interpretation: null }
     store.cardsReady = true
     store.streamingDone = false
     store.streamingText = 'Первая строка интерпретации. Вторая строка появляется ниже.'
     await flushPromises()
+    await vi.advanceTimersByTimeAsync(180)
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    bounds.mockReturnValue(new DOMRect(0, 750, 1, 1))
     await vi.advanceTimersByTimeAsync(1200)
 
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'end', inline: 'nearest', behavior: 'auto' })
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'end', inline: 'nearest', behavior: 'smooth' })
     expect(scrollTo).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('does not force-scroll when the user has scrolled away from the stream tail', async () => {

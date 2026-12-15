@@ -64,7 +64,7 @@ for (const motion of ['reduce', 'no-preference'] as const) {
     await page.emulateMedia({ reducedMotion: motion })
     await page.goto('/')
     await acceptNecessary(page)
-    // Drive the same public store state delivered by SSE; this does not invoke generation APIs.
+    // Drive the same public store state delivered by NDJSON; this does not invoke generation APIs.
     await page.evaluate(async value => {
       const { useReadingStore } = await import(new URL('/src/stores/useReadingStore.ts', location.href).href)
       const { router } = await import(new URL('/src/router/index.ts', location.href).href)
@@ -92,6 +92,15 @@ for (const motion of ['reduce', 'no-preference'] as const) {
       const { useReadingStore } = await import(new URL('/src/stores/useReadingStore.ts', location.href).href)
       useReadingStore().streamingText += 'НОВЫЙ ФРАГМЕНТ\n\n' + 'Ещё один абзац.\n\n'.repeat(30)
     })
+    const skip = page.getByRole('button', { name: 'Показать сразу' })
+    if (motion === 'no-preference') {
+      const prose = page.locator('.prose-mystic')
+      const previous = (await prose.innerText()).length
+      await expect.poll(async () => (await prose.innerText()).length).toBeGreaterThan(previous)
+      expect(await page.evaluate(() => scrollY)).toBeLessThan(100)
+      await skip.click()
+    }
+    await expect(skip).toHaveCount(0)
     await expect(page.locator('.prose-mystic')).toContainText('НОВЫЙ ФРАГМЕНТ', { timeout: 500 })
     expect(await page.evaluate(() => scrollY)).toBeLessThan(100)
     await page.evaluate(async () => {

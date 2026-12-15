@@ -33,11 +33,14 @@ export const useReadingStore = defineStore('reading', () => {
   const streamingText = ref('')
   const streamingDone = ref(false)
   const cardsReady = ref(false)
+  // A new answer may finish before the card animation. Only its first visit
+  // should play it back. Never persist this marker with the reading.
+  const unopenedReadingId = ref<string | null>(null)
   let requestId = 0
   let streamBuffer = ''
   let streamFlushRaf: number | null = null
 
-  resetOnAccountChange({ current, loading, error, pending, workflowIssue, guestUnlockBlocked, streamingText, streamingDone, cardsReady }, cancelStreamFlush)
+  resetOnAccountChange({ current, loading, error, pending, workflowIssue, guestUnlockBlocked, streamingText, streamingDone, cardsReady, unopenedReadingId }, cancelStreamFlush)
 
   // Only the latest reading may update this store, including when a previous
   // stream finishes in the background after the reader left its result page.
@@ -98,6 +101,7 @@ export const useReadingStore = defineStore('reading', () => {
       .then((response) => {
         if (!isCurrent() || signal?.aborted) throw new DOMException('Сеанс изменён', 'AbortError')
         saveGuestContinuation({ ticket: response.ticket, expiresAt: response.expiresAt })
+        unopenedReadingId.value = response.reading.id
         current.value = response.reading
         cardsReady.value = true
         streamingText.value = response.reading.interpretation ?? ''
@@ -126,6 +130,7 @@ export const useReadingStore = defineStore('reading', () => {
     guestUnlockBlocked.value = false
     const applyReading = (result: Reading) => {
       cancelStreamFlush()
+      unopenedReadingId.value = null
       current.value = result
       streamingText.value = result.interpretation ?? ''
       streamingDone.value = true
@@ -186,6 +191,7 @@ export const useReadingStore = defineStore('reading', () => {
         questionWarningAcknowledged,
       )
       if (!isCurrent()) throw new DOMException('Сеанс изменён', 'AbortError')
+      unopenedReadingId.value = result.id
       current.value = result
       streamingText.value = result.interpretation ?? ''
       streamingDone.value = true
@@ -221,6 +227,7 @@ export const useReadingStore = defineStore('reading', () => {
       .createStream(spreadType, question, deckType, {
         onCards: (reading) => {
           if (!isCurrent() || cardsReady.value) return
+          unopenedReadingId.value = reading.id
           current.value = reading
           cardsReady.value = true
           resolveCards(reading)
@@ -274,8 +281,15 @@ export const useReadingStore = defineStore('reading', () => {
     return { cardsPromise, donePromise }
   }
 
+  function takeFirstView(id: string) {
+    if (unopenedReadingId.value !== id) return false
+    unopenedReadingId.value = null
+    return true
+  }
+
   function reset() {
     requestId++
+    unopenedReadingId.value = null
     loading.value = false
     current.value = null
     error.value = null
@@ -322,6 +336,7 @@ export const useReadingStore = defineStore('reading', () => {
     createStream,
     createGuest,
     restoreGuest,
+    takeFirstView,
     reset,
     setPending,
     takePending,

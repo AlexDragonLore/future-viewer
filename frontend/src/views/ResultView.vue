@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowRight, Check, History, LockKeyhole, Sparkles } from 'lucide-vue-next'
 import { useReadingStore } from '@/stores/useReadingStore'
@@ -12,7 +12,7 @@ import SubscriptionBanner from '@/components/SubscriptionBanner.vue'
 import NextDailyCard from '@/components/NextDailyCard.vue'
 import { useMotionPreferences } from '@/composables/useMotionPreferences'
 import { useReadingDay } from '@/composables/useReadingDay'
-import { safeMarkdown } from '@/utils/safeMarkdown'
+import { useInterpretationFlow } from '@/composables/useInterpretationFlow'
 import { trackGoalOnce } from '@/analytics/metrika'
 import '@/assets/styles/reading.css'
 
@@ -38,44 +38,28 @@ watch(reading, (value) => {
   if (value?.isPreview) trackGoalOnce('guest_preview_viewed', value.id)
 }, { immediate: true, flush: 'post' })
 
-const displayed = ref('')
-const renderedHtml = ref('')
 const streamTail = ref<HTMLElement | null>(null)
-let markdownTimer: ReturnType<typeof setTimeout> | null = null
 let disposed = false
 let scrollRafId: number | null = null
-let shouldFollowStream = true
-let userScrollIntent = false
-let userScrollIntentTimer: ReturnType<typeof setTimeout> | null = null
+let manualScrollY: number | null = null
+let followingScroll = false
 
-const hasActiveStream = computed(() => store.streamingText.length > 0 || store.loading || store.cardsReady)
-const targetText = computed(() => store.streamingText || reading.value?.interpretation || '')
-const streaming = computed(() => !locked.value && hasActiveStream.value && !store.streamingDone)
-
-function distanceFromBottom() {
-  const scroller = document.scrollingElement ?? document.documentElement
-  return scroller.scrollHeight - (window.scrollY + window.innerHeight)
-}
+const { prose, text: targetText, live: streaming, playing, canSkip, showImmediately } =
+  useInterpretationFlow(prefersReducedMotion, scheduleAutoScroll)
 
 function onScroll() {
-  if (!userScrollIntent) return
-  shouldFollowStream = distanceFromBottom() <= 360
-}
-
-function refreshFollowAfterUserScroll() {
-  shouldFollowStream = distanceFromBottom() <= 360
+  if (manualScrollY === null || !streamTail.value) return
+  manualScrollY = Math.min(manualScrollY, window.scrollY)
+  // Ignore the last few pixels of a cancelled smooth scroll. Resume only
+  // when the reader deliberately comes back down to the newest line.
+  if (window.scrollY - manualScrollY > 12 && streamTail.value.getBoundingClientRect().bottom <= window.innerHeight) {
+    manualScrollY = null
+  }
 }
 
 function markUserScrollIntent() {
-  userScrollIntent = true
-  if (userScrollIntentTimer) clearTimeout(userScrollIntentTimer)
-  userScrollIntentTimer = setTimeout(() => {
-    userScrollIntent = false
-  }, 900)
-  refreshFollowAfterUserScroll()
-  if (typeof requestAnimationFrame !== 'undefined') {
-    requestAnimationFrame(refreshFollowAfterUserScroll)
-  }
+  manualScrollY ??= window.scrollY
+  cancelAutoScroll()
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -84,82 +68,44 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
-function renderMarkdown(followStream = false) {
-  markdownTimer = null
-  if (disposed) return
-  const text = targetText.value
-  if (displayed.value === text) return
-  displayed.value = text
-  renderedHtml.value = safeMarkdown(text)
-  if (followStream) void nextTick(() => scheduleAutoScroll())
-}
-
-function scheduleMarkdownRender() {
-  if (markdownTimer !== null) return
-  // Render received SSE snapshots, without a second per-character playback loop.
-  // Long responses use a slower cadence so full Markdown parsing stays bounded.
-  markdownTimer = setTimeout(() => renderMarkdown(true), targetText.value.length > 10_000 ? 240 : 120)
-}
-
-function cancelMarkdownRender() {
-  if (markdownTimer !== null) clearTimeout(markdownTimer)
-  markdownTimer = null
-}
-
 function scheduleAutoScroll() {
-  if (disposed || prefersReducedMotion.value || scrollRafId !== null || !shouldFollowStream) return
+  if (disposed || prefersReducedMotion.value || scrollRafId !== null || manualScrollY !== null) return
   if (typeof requestAnimationFrame === 'undefined') return
   scrollRafId = requestAnimationFrame(() => {
     scrollRafId = null
-    if (disposed || prefersReducedMotion.value || !shouldFollowStream) return
+    if (disposed || prefersReducedMotion.value || manualScrollY !== null) return
     const tail = streamTail.value
-    if (tail && typeof tail.scrollIntoView === 'function') {
-      tail.scrollIntoView({ block: 'end', inline: 'nearest', behavior: 'auto' })
-      return
-    }
-    const scroller = document.scrollingElement ?? document.documentElement
-    window.scrollTo({ top: scroller.scrollHeight, behavior: 'auto' })
+    if (!tail || !canSkip.value || document.querySelector('dialog[open]')) return
+    if (tail.getBoundingClientRect().bottom < window.innerHeight - 36) return
+    // A cached burst can fill several screens before someone reads a line.
+    // Once the first paragraph is in view, leave it there for them.
+    if (!streaming.value && prose.value && prose.value.getBoundingClientRect().top < 180) return
+    followingScroll = true
+    tail.scrollIntoView?.({ block: 'end', inline: 'nearest', behavior: 'smooth' })
   })
 }
 
 function cancelAutoScroll() {
+  if (followingScroll) {
+    // Cancel any native smooth scroll before the wheel/touch/key takes over.
+    window.scrollTo({ top: window.scrollY, behavior: 'instant' })
+    followingScroll = false
+  }
   if (scrollRafId !== null && typeof cancelAnimationFrame !== 'undefined') {
     cancelAnimationFrame(scrollRafId)
   }
   scrollRafId = null
 }
 
-watch(
-  [targetText, streaming, () => reading.value?.id],
-  ([text, isStreaming, id], previous) => {
-    const sameReading = previous?.[2] === id
-    if (!sameReading || !text.startsWith(displayed.value)) {
-      cancelMarkdownRender()
-      cancelAutoScroll()
-      displayed.value = ''
-      renderedHtml.value = ''
-    }
-    if (!isStreaming) {
-      // Restored/completed responses and the final SSE flush are visible immediately.
-      cancelMarkdownRender()
-      renderMarkdown(Boolean(previous?.[1]) && sameReading)
-      return
-    }
-    if (text !== displayed.value) scheduleMarkdownRender()
-  },
-  { immediate: true },
-)
-
 const ready = computed(() => auth.isAuthenticated && auth.subscription !== null
-  && !auth.subscriptionLoading && !streaming.value && !store.loading && !restoring.value)
-const fullAnswer = computed(() => auth.isAuthenticated && !streaming.value && !restoring.value
+  && !auth.subscriptionLoading && !streaming.value && !playing.value && !store.loading && !restoring.value)
+const fullAnswer = computed(() => auth.isAuthenticated && !streaming.value && !playing.value && !restoring.value
   && !locked.value && !store.error && Boolean(targetText.value.trim()))
 const showPaidOffer = computed(() => ready.value && !auth.isSubscribed
   && publicConfig.paymentsEnabled && publicConfig.paidProducts.length > 0
   && (locked.value ? store.guestUnlockBlocked && Boolean(targetText.value.trim()) : fullAnswer.value))
 
 onMounted(async () => {
-  shouldFollowStream = true
   window.addEventListener('scroll', onScroll, { passive: true })
   window.addEventListener('wheel', markUserScrollIntent, { passive: true })
   window.addEventListener('touchmove', markUserScrollIntent, { passive: true })
@@ -188,8 +134,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('wheel', markUserScrollIntent)
   window.removeEventListener('touchmove', markUserScrollIntent)
   window.removeEventListener('keydown', onKeydown)
-  if (userScrollIntentTimer) clearTimeout(userScrollIntentTimer)
-  cancelMarkdownRender()
   cancelAutoScroll()
 })
 
@@ -214,15 +158,23 @@ function again() {
     <ReadingCards :cards="reading.cards" :preview="locked" />
 
     <section class="mystic-card interpretation">
-      <div class="eyebrow">{{ locked ? 'Начало толкования' : 'Толкование' }}</div>
-      <div class="prose-mystic" v-html="renderedHtml" />
-      <p v-if="streaming" class="progress" role="status"><span class="caret" aria-hidden="true">✦</span> Готовлю толкование…</p>
+      <div class="interpretation-header" :class="{ following: canSkip }">
+        <div class="eyebrow">{{ locked ? 'Начало толкования' : 'Толкование' }}</div>
+        <button v-if="canSkip" type="button" class="show-now" data-testid="show-immediately" @click="showImmediately">
+          Показать сразу
+        </button>
+      </div>
+      <div ref="prose" class="prose-mystic" :aria-busy="streaming || playing" />
+      <p v-if="streaming || playing" class="progress" role="status">
+        <span class="caret" aria-hidden="true">✦</span>
+        <span :class="{ 'sr-only': targetText }">{{ targetText ? 'Толкование появляется' : 'Готовлю толкование…' }}</span>
+      </p>
       <span ref="streamTail" class="stream-tail" aria-hidden="true"></span>
       <div v-if="!locked && !streaming && (store.error || !targetText.trim())" class="retry" role="alert">
         Ответ получен не полностью. Проверь сохранённый расклад в истории.
         <RouterLink to="/history" class="reading-nav">К истории</RouterLink>
       </div>
-      <div v-if="locked && !streaming" class="guest-unlock" data-testid="guest-unlock">
+      <div v-if="locked && !streaming && !playing" class="guest-unlock" data-testid="guest-unlock">
         <LockKeyhole :size="21" aria-hidden="true" />
         <h2>Как дочитать расклад?</h2>
         <template v-if="!auth.isAuthenticated">
@@ -259,7 +211,7 @@ function again() {
       :message="locked ? 'Платный доступ к этому и новым раскладам' : 'Все три формата для следующих раскладов'"
       :button-label="locked ? 'Оплатить доступ' : 'Оплатить следующие расклады'" />
     <AiDisclaimer />
-    <button v-if="!streaming && !fullAnswer" type="button" :class="locked ? 'reading-nav' : 'glow-button mt-5'" @click="again">
+    <button v-if="!streaming && !playing && !fullAnswer" type="button" :class="locked ? 'reading-nav' : 'glow-button mt-5'" @click="again">
       {{ store.guestUnlockBlocked ? 'Перейти к карте дня' : locked ? 'На главную' : 'Новый расклад' }}
     </button>
   </main>
@@ -296,6 +248,42 @@ function again() {
 .guest-unlock p { color: #dacedf; font-size: .96rem; text-wrap: pretty; }
 .guest-unlock .guest-retention { color: var(--subtle); font-size: .82rem; max-width: 29rem; }
 .guest-register { max-width: 25rem; margin-top: .3rem; }
+.interpretation-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-height: 44px;
+  margin: -.72rem 0 .3rem;
+  gap: 0 .45rem;
+}
+.interpretation-header.following {
+  position: sticky;
+  top: 4.25rem;
+  z-index: 1;
+  background: linear-gradient(180deg, #281e3b 80%, transparent);
+}
+.interpretation-header .eyebrow { margin-bottom: 0; }
+.stream-tail { display: block; scroll-margin-bottom: clamp(60px, 12vh, 105px); }
+.show-now {
+  min-height: 44px;
+  color: var(--gold);
+  font-size: .83rem;
+  text-decoration: underline;
+  text-underline-offset: .22em;
+}
+@media (max-width: 620px) {
+  .interpretation-header.following { top: 3.75rem; }
+}
+@media (max-width: 360px) {
+  .interpretation-header .eyebrow { font-size: .65rem; letter-spacing: .12em; }
+  .show-now { font-size: .8rem; }
+}
 .progress, .retry { font-size: .88rem; margin-top: .75rem; }
+.prose-mystic :deep(.arriving-word) { animation: arrive .18s ease-out; }
+@keyframes arrive {
+  from { opacity: .25; }
+  to { opacity: 1; }
+}
 .retry { color: #fac5c5; }
 </style>
