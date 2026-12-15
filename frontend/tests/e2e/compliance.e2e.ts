@@ -25,6 +25,7 @@ async function acceptNecessary(page: import('@playwright/test').Page) {
 }
 
 test.beforeEach(async ({ page }) => {
+  await page.route('**/api/public/config', route => route.fulfill({ json: { supportEmail: '', paymentsEnabled: false } }))
   await page.route('**/api/public/legal-documents', route => route.fulfill({ json: legalDocumentsResponse }))
   await page.goto('/')
   await page.evaluate(() => localStorage.clear())
@@ -81,7 +82,12 @@ test('question containing an email is blocked locally and never starts the readi
   await page.getByRole('textbox', { name: 'Твой вопрос', exact: true }).fill('Напиши мне на ivan.petrov@example.com')
   await page.getByRole('button', { name: 'Открыть 3 карты бесплатно' }).click()
 
-  await expect(page.getByTestId('question-validation')).toContainText('персональ')
+  const notice = page.getByTestId('question-validation')
+  await expect(notice).toContainText('Попробуй описать ситуацию в общих чертах')
+  await expect(notice).not.toContainText('ivan.petrov@example.com')
+  await notice.getByRole('button', { name: 'Что в этой ситуации зависит от меня?' }).click()
+  await expect(page.getByRole('textbox', { name: 'Твой вопрос', exact: true })).toHaveValue('Что в этой ситуации зависит от меня?')
+  await expect(notice).toHaveCount(0)
   expect(readingRequestCount).toBe(0)
   await expect(page).toHaveURL(/\/$/)
 })

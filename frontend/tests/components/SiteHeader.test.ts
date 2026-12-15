@@ -27,6 +27,7 @@ function buildRouter(): Router {
     routes: [
       { path: '/', name: 'home', component: { template: '<div>home</div>' } },
       { path: '/glossary', name: 'glossary', component: { template: '<div>glossary</div>' } },
+      { path: '/faq', name: 'faq', component: { template: '<div />' } },
       { path: '/history', name: 'history', component: { template: '<div>history</div>' } },
       { path: '/achievements', name: 'achievements', component: { template: '<div>achievements</div>' } },
       { path: '/profile', name: 'profile', component: { template: '<div>profile</div>' } },
@@ -125,7 +126,7 @@ describe('SiteHeader', () => {
     expect(wrapper.find('[data-testid="announcement-badge"]').exists()).toBe(false)
   })
 
-  it('shows infinite badge for subscribed user', async () => {
+  it('shows the plan without promising unlimited readings', async () => {
     localStorage.setItem('fv_token', 'test-token')
     localStorage.setItem('fv_email', 'u@x.com')
     statusMock.mockResolvedValue({
@@ -139,7 +140,8 @@ describe('SiteHeader', () => {
     const { wrapper } = await mountHeader()
     const quota = wrapper.find('[data-testid="header-quota"]')
     expect(quota.exists()).toBe(true)
-    expect(quota.text()).toContain('∞')
+    expect(quota.text()).toContain('PRO')
+    expect(quota.text()).not.toContain('∞')
     expect(quota.classes()).toContain('subscribed')
   })
 

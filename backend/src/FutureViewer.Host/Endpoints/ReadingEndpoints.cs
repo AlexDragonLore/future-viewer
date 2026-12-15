@@ -169,7 +169,19 @@ public static class ReadingEndpoints
             var userId = GetUserId(ctx.User)
                 ?? throw new DomainServices.Exceptions.UnauthorizedException("Authentication required");
             ctx.Response.Headers.CacheControl = "no-store";
-            return Results.Ok(await service.GetHistorySummaryAsync(userId, page ?? 1, pageSize ?? 20, ct));
+            return Results.Ok(await service.GetHistorySummaryAsync(userId, page ?? 1, pageSize ?? 20, ct: ct));
+        }).RequireAuthorization();
+
+        // Keep private search text out of URLs and access logs.
+        group.MapPost("/history/search", async (
+            ReadingHistorySearchRequest request, ReadingService service, HttpContext ctx, CancellationToken ct) =>
+        {
+            var userId = GetUserId(ctx.User)
+                ?? throw new DomainServices.Exceptions.UnauthorizedException("Authentication required");
+            ctx.Response.Headers.CacheControl = "no-store";
+            if (string.IsNullOrWhiteSpace(request.Query) || request.Query.Length > 200)
+                return Results.BadRequest(new { message = "Введи для поиска от 1 до 200 символов." });
+            return Results.Ok(await service.GetHistorySummaryAsync(userId, request.Page, request.PageSize, request.Query, ct));
         }).RequireAuthorization();
 
         group.MapDelete("/{id:guid}", async (

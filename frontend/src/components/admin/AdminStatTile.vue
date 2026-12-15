@@ -17,7 +17,7 @@ defineProps<{
 
 <style scoped>
 .stat-tile {
-  padding: 1.25rem 1.5rem;
+  padding: 1.2rem;
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
@@ -25,24 +25,20 @@ defineProps<{
   justify-content: center;
 }
 .label {
-  font-family: 'Cinzel', serif;
-  font-size: 0.7rem;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: rgba(245, 194, 107, 0.75);
+  font-size: .86rem;
+  color: var(--subtle);
   overflow-wrap: anywhere;
 }
 .value {
-  font-family: 'Cinzel', serif;
   font-size: 2.25rem;
   font-weight: 600;
-  color: #f5c26b;
+  color: var(--gold);
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
 }
 .hint {
   font-size: 0.72rem;
-  color: rgba(224, 212, 186, 0.55);
+  color: var(--subtle);
   letter-spacing: 0.03em;
   overflow-wrap: anywhere;
 }
@@ -50,9 +46,6 @@ defineProps<{
   .stat-tile {
     min-height: auto;
     padding: 1rem;
-  }
-  .label {
-    letter-spacing: 0.1em;
   }
   .value {
     font-size: 1.85rem;

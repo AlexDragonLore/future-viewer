@@ -42,6 +42,11 @@ const { openCookieSettings } = useCookiePreferences()
 
 <style scoped>
 .site-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  column-gap: 1.4rem;
   position: relative;
   z-index: 15;
   width: 100%;
@@ -66,13 +71,13 @@ const { openCookieSettings } = useCookiePreferences()
   min-height: 2.75rem;
   align-items: center;
   justify-content: center;
-  color: #f5c26b;
+  color: var(--subtle);
   background: transparent;
   border: none;
   cursor: pointer;
   padding: 0.25rem;
   text-align: center;
-  text-decoration: underline;
+  text-decoration: none;
   text-underline-offset: 0.2em;
   transition: color 0.2s ease;
   touch-action: manipulation;
@@ -87,7 +92,7 @@ const { openCookieSettings } = useCookiePreferences()
   margin: 0 auto;
   padding: 0 0.25rem;
   line-height: 2.75rem;
-  color: #f5c26b;
+  color: var(--subtle);
   cursor: pointer;
   touch-action: manipulation;
 }
@@ -103,7 +108,7 @@ const { openCookieSettings } = useCookiePreferences()
   font-size: 0.75rem;
 }
 .footer-brand-link {
-  color: rgba(224, 212, 186, 0.58);
+  color: #bfb2cf;
   text-decoration: none;
 }
 .footer-link:focus-visible,
@@ -111,5 +116,9 @@ const { openCookieSettings } = useCookiePreferences()
   outline: 2px solid #f5c26b;
   outline-offset: 2px;
   border-radius: 0.25rem;
+}
+.site-footer:has(details[open]) { flex-direction: column; }
+@media (max-width: 760px) {
+  .site-footer { flex-direction: column; }
 }
 </style>

@@ -82,6 +82,43 @@ describe('useReadingStore', () => {
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
     expect(store.current).toBeNull()
     expect(store.streamingText).toBe('')
+  })
+
+  it('settles both promises if a stream finishes without a cards event', async () => {
+    createStreamMock.mockImplementation(async (_spread, _question, _deck, handlers) => handlers.onDone())
+    const store = useReadingStore()
+    const { cardsPromise, donePromise } = store.createStream(SpreadType.ThreeCard, 'what?')
+    const results = await Promise.allSettled([cardsPromise, donePromise])
+    expect(results.map(r => r.status)).toEqual(['rejected', 'rejected'])
+    expect(store.current).toBeNull()
+    expect(store.error).toBeTruthy()
+    expect(store.loading).toBe(false)
+  })
+
+  it('discards late cards and chunks when a new reading has replaced an older stream', async () => {
+    let finish!: () => void
+    createStreamMock.mockImplementationOnce((_spread, _question, _deck, handlers) => new Promise<void>(resolve => {
+      finish = () => {
+        handlers.onCards(sampleReading)
+        handlers.onChunk('late text')
+        handlers.onDone()
+        resolve()
+      }
+    }))
+    const store = useReadingStore()
+    const first = store.createStream(SpreadType.ThreeCard, 'first')
+    const settled = Promise.allSettled([first.cardsPromise, first.donePromise])
+    createStreamMock.mockImplementationOnce(async (_spread, _question, _deck, handlers) => {
+      handlers.onCards({ ...sampleReading, id: 'next' })
+      handlers.onChunk('new text')
+      handlers.onDone()
+    })
+    const next = store.createStream(SpreadType.ThreeCard, 'next')
+    await Promise.all([next.cardsPromise, next.donePromise])
+    finish()
+    await settled
+    expect(store.current).toMatchObject({ id: 'next', interpretation: 'new text' })
+    expect(store.streamingText).toBe('new text')
     expect(store.loading).toBe(false)
   })
 
@@ -135,7 +172,7 @@ describe('useReadingStore', () => {
     expect(store.loading).toBe(false)
     expect(store.error).toBe('stream broke')
     expect(store.current?.interpretation).toContain('Partial interpretation')
-    expect(store.current?.interpretation).toContain('stream broke')
+    expect(store.current?.interpretation).not.toContain('stream broke')
   })
 
   it('createStream forwards abort signal to the streaming api', async () => {
@@ -164,6 +201,6 @@ describe('useReadingStore', () => {
     await expect(cardsPromise).rejects.toThrow('internal_error')
     await expect(donePromise).rejects.toThrow('internal_error')
     expect(store.error).toBe('Не удалось создать расклад')
-    expect(store.streamingText).toBe('Не удалось создать расклад')
+    expect(store.streamingText).toBe('')
   })
 })

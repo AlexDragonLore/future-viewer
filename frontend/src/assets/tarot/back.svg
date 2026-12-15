@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 400" fill="none">
+  <defs>
+    <linearGradient id="foil" x1="0" y1="0" x2="1" y2=".75">
+      <stop stop-color="#f8d5a5"/><stop offset=".23" stop-color="#c88a5a"/>
+      <stop offset=".5" stop-color="#ffdda2"/><stop offset=".74" stop-color="#c68e65"/>
+      <stop offset="1" stop-color="#ffebb0"/>
+    </linearGradient>
+    <radialGradient id="base" cx=".35" cy=".35" r=".7">
+      <stop stop-color="#453567"/><stop offset=".62" stop-color="#251b44"/><stop offset="1" stop-color="#19142d"/>
+    </radialGradient>
+    <pattern id="field" width="36" height="44" patternUnits="userSpaceOnUse">
+      <path d="M0 22 18 0l18 22-18 22Z" stroke="#bea0dd" stroke-width=".45" opacity=".34"/>
+      <path d="M18 16q0 6 4 6-4 0-4 6 0-6-4-6 4 0 4-6" fill="#ffc187" opacity=".7"/>
+      <circle r="1" fill="#ffdb9a" cx="4" cy="8"/>
+    </pattern>
+    <g id="quarter" stroke="#dcac79" stroke-width="1">
+      <path d="M15 78Q48 29 107 22Q22 75 24 154M18 110Q77 32 148 24M34 22Q43 89 17 140"/>
+      <path d="M120 32C72 57 29 92 19 200Q53 74 120 32Z" fill="#241938"/>
+      <path d="M13 14h72C33 20 24 62 13 74Zm6 5h37L19 55Z" fill="#392754"/>
+      <path d="M28 17l3 9 10 2-10 2-3 10-2-10-10-2 10-2Z" fill="#f3c28a"/>
+      <path d="M23 92q10 40 77 103l19-120Q58 142 23 92Z"/>
+      <circle cx="67" cy="91" r="13"/><circle cx="67" cy="91" r="18" stroke-dasharray="1 3"/>
+      <path d="M71 83a9 9 0 1 0 4 11 8 8 0 0 1-4-11Z" fill="#dbac7b"/>
+    </g>
+    <g id="spoke" stroke="#f8bf82">
+      <path d="M-1-41l1-46 1 46m3-2 3-27m0 29 5-24m0 25 6-21m-2 23 14-32m-10 34 10-20m-7 22 14-20m-11 23 13-16" stroke-width=".8"/>
+      <path d="M0-86l6 65L0 0l-6-21Z" fill="#392958"/>
+      <path d="M0-86v86l-6-21Z" fill="#ffcc84" stroke="none"/>
+      <circle cy="-91" r="2" fill="#f9ca8d"/>
+    </g>
+  </defs>
+  <rect x="1.5" y="1.5" width="237" height="397" rx="13" fill="url(#base)" stroke="url(#foil)" stroke-width="3"/>
+  <rect x="6" y="6" width="228" height="388" rx="10" stroke="#b48560"/>
+  <rect x="12" y="12" width="216" height="376" rx="6" fill="url(#field)" stroke="url(#foil)" stroke-width="2"/>
+  <use href="#quarter"/><use href="#quarter" transform="translate(240 0) scale(-1 1)"/>
+  <use href="#quarter" transform="translate(0 400) scale(1 -1)"/><use href="#quarter" transform="translate(240 400) scale(-1)"/>
+  <g transform="translate(120 200)" stroke="url(#foil)">
+    <ellipse rx="101" ry="177"/><ellipse rx="103" ry="169" stroke-dasharray="1 4"/>
+    <path d="M0-183Q7-142 32-132Q7-122 0-93Q-7-122-32-132Q-7-142 0-183ZM0 183Q7 142 32 132Q7 122 0 93Q-7 122-32 132Q-7 142 0 183Z" fill="#2b2046"/>
+    <path d="M0-161 6-138l12 6-12 6-6 15-6-15-12-6 12-6ZM0 161 6 138l12-6-12-6-6-15-6 15-12 6 12 6Z" fill="url(#foil)"/>
+    <circle r="99" fill="url(#base)" stroke-width="2"/><circle r="95" stroke-dasharray="1 3"/>
+    <circle r="75"/><circle r="71"/>
+    <use href="#spoke"/><use href="#spoke" transform="rotate(45)"/><use href="#spoke" transform="rotate(90)"/>
+    <use href="#spoke" transform="rotate(135)"/><use href="#spoke" transform="rotate(180)"/>
+    <use href="#spoke" transform="rotate(225)"/><use href="#spoke" transform="rotate(270)"/><use href="#spoke" transform="rotate(315)"/>
+    <circle r="39" fill="#2e2345" stroke-width="2"/><circle r="35" stroke-dasharray="1 3"/>
+    <path d="M-30 0Q0-34 30 0Q0 34-30 0Z" fill="#ffc78c"/>
+    <circle r="15" fill="#251932"/><circle r="11"/>
+    <path d="M0-10Q1-1 7 0Q1 1 0 10Q-1 1-7 0Q-1-1 0-10Z" fill="url(#foil)"/>
+  </g>
+</svg>

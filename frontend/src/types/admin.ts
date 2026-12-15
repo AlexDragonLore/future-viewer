@@ -145,4 +145,14 @@ export interface AdminStats {
   activeSubscriptions: number
   readingsToday: number
   readingsThisWeek: number
+  retentionFrom?: string
+  retentionThrough?: string
+  retention?: ReadingRetentionDay[]
+}
+
+export interface ReadingRetentionDay {
+  date: string
+  started: number
+  returnedD1: number | null
+  returnedD7: number | null
 }

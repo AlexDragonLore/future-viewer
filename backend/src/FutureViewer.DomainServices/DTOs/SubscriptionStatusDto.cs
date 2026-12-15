@@ -11,4 +11,6 @@ public sealed class SubscriptionStatusDto
     public required int FreeReadingsDailyLimit { get; init; }
     public required bool CanCreateFreeReading { get; init; }
     public required bool CanCreateIntroReading { get; init; }
+    public DateTime DailyResetAt { get; init; }
+    public IReadOnlyList<DateOnly> RecentReadingDays { get; init; } = [];
 }

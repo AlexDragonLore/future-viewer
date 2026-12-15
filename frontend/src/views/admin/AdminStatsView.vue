@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useAdminStore } from '@/stores/useAdminStore'
+import ReadingRetention from '@/components/admin/ReadingRetention.vue'
 import AdminStatTile from '@/components/admin/AdminStatTile.vue'
 
 const store = useAdminStore()
@@ -32,7 +33,7 @@ function refresh(): void {
 
     <div
       v-if="store.stats"
-      class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
+      class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-5"
       data-testid="admin-stats-grid"
     >
       <AdminStatTile
@@ -71,6 +72,8 @@ function refresh(): void {
     >
       Нажмите «Обновить», чтобы загрузить данные.
     </div>
+    <ReadingRetention v-if="store.stats?.retention && store.stats.retentionFrom && store.stats.retentionThrough"
+      :rows="store.stats.retention" :from="store.stats.retentionFrom" :through="store.stats.retentionThrough" />
   </section>
 </template>
 
@@ -82,9 +85,7 @@ function refresh(): void {
   border-radius: 0.4rem;
   color: rgba(224, 212, 186, 0.9);
   font-size: 0.8rem;
-  font-family: 'Cinzel', serif;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font-weight: 500;
 }
 .admin-btn:hover:not(:disabled) {
   background: rgba(245, 194, 107, 0.1);

@@ -4,6 +4,7 @@ const unlockedKey = 'fv_guest_reading_unlocked_v1'
 export interface GuestContinuation {
   ticket: string
   expiresAt: string
+  ownerUserId?: string
 }
 
 export interface UnlockedGuestReading {
@@ -12,8 +13,8 @@ export interface UnlockedGuestReading {
   expiresAt: string
 }
 
-// Only the server-encrypted ticket is persisted, never the question or interpretation.
-// localStorage lets an email verification link opened in a new tab resume the reading.
+// Persist only the encrypted ticket, expiry and (for authenticated recovery)
+// an owner reference. Never persist the question or interpretation.
 export function saveGuestContinuation(value: GuestContinuation) {
   clearUnlockedGuestReading()
   inMemory = value
@@ -29,9 +30,11 @@ export function getGuestContinuation(): GuestContinuation | null {
   try {
     const stored = localStorage.getItem(key)
     const value = stored ? JSON.parse(stored) as GuestContinuation : inMemory
-    if (value && typeof value.ticket === 'string' && Date.parse(value.expiresAt) > Date.now()) return value
+    if (value && typeof value.ticket === 'string' && Date.parse(value.expiresAt) > Date.now()
+      && (!value.ownerUserId || value.ownerUserId === localStorage.getItem('fv_user_id'))) return value
   } catch {
-    if (inMemory && Date.parse(inMemory.expiresAt) > Date.now()) return inMemory
+    // When storage is unavailable we can't verify the owner of a recovered ticket.
+    if (inMemory && !inMemory.ownerUserId && Date.parse(inMemory.expiresAt) > Date.now()) return inMemory
   }
   clearGuestContinuation()
   return null

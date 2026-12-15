@@ -9,10 +9,11 @@ public static class AuthTestExtensions
 {
     public const string LegalDocumentVersion = "test-v1";
 
-    public static RegisterRequest CreateRegistrationRequest(string email, string password) => new()
+    public static RegisterRequest CreateRegistrationRequest(string email, string password, string? guestTicket = null) => new()
     {
         Email = email,
         Password = password,
+        GuestReadingTicket = guestTicket,
         OfferAccepted = true,
         PrivacyAcknowledged = true,
         PersonalDataConsentAccepted = true,

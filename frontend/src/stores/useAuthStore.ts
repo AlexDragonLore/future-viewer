@@ -4,7 +4,8 @@ import { ref, computed } from 'vue'
 import { authApi } from '@/api/authApi'
 import { subscriptionApi } from '@/api/subscriptionApi'
 import { trackGoal, trackGoalOnce } from '@/analytics/metrika'
-import type { RegisterPayload, RegisterResponse, SubscriptionStatus } from '@/types'
+import { getGuestContinuation, saveGuestContinuation } from '@/utils/guestReading'
+import type { AuthResponse, RegisterPayload, RegisterResponse, SubscriptionStatus } from '@/types'
 
 export const useAuthStore = defineStore('auth', () => {
   const token = ref<string | null>(localStorage.getItem('fv_token'))
@@ -25,7 +26,11 @@ export const useAuthStore = defineStore('auth', () => {
   const canCreateReading = computed(() => subscription.value?.canCreateFreeReading ?? true)
   const canCreateIntroReading = computed(() => subscription.value?.canCreateIntroReading ?? false)
 
-  function persist(newToken: string | null, newEmail: string | null, newUserId: string | null, newIsAdmin: boolean) {
+  function persist(account: AuthResponse | null) {
+    const newToken = account?.accessToken ?? null
+    const newEmail = account?.email ?? null
+    const newUserId = account?.userId ?? null
+    const newIsAdmin = account?.isAdmin ?? false
     clearAccountSession()
     subscription.value = null
     subscriptionLoading.value = false
@@ -39,6 +44,14 @@ export const useAuthStore = defineStore('auth', () => {
     else localStorage.removeItem('fv_user_id')
     if (newIsAdmin) localStorage.setItem('fv_is_admin', 'true')
     else localStorage.removeItem('fv_is_admin')
+    if (account?.guestReading) {
+      saveGuestContinuation({
+        ticket: account.guestReading.ticket, expiresAt: account.guestReading.expiresAt, ownerUserId: account.userId,
+      })
+    } else {
+      // Discard any authenticated continuation that belonged to the previous account.
+      getGuestContinuation()
+    }
     // Other tabs reload on this event, so publish the complete owner identity first.
     if (newToken) localStorage.setItem('fv_token', newToken)
     else localStorage.removeItem('fv_token')
@@ -46,7 +59,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function login(e: string, password: string) {
     const response = await authApi.login(e, password)
-    persist(response.accessToken, response.email, response.userId, response.isAdmin)
+    persist(response)
     void refreshSubscription()
   }
 
@@ -58,7 +71,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function verifyEmail(token: string) {
     const response = await authApi.verifyEmail(token)
-    persist(response.accessToken, response.email, response.userId, response.isAdmin)
+    persist(response)
     trackGoalOnce('email_verified', response.userId)
     void refreshSubscription()
   }
@@ -73,12 +86,12 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function resetPassword(resetToken: string, newPassword: string) {
     const response = await authApi.resetPassword(resetToken, newPassword)
-    persist(response.accessToken, response.email, response.userId, response.isAdmin)
+    persist(response)
     void refreshSubscription()
   }
 
   function logout() {
-    persist(null, null, null, false)
+    persist(null)
     subscription.value = null
   }
 

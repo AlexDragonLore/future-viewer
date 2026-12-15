@@ -162,6 +162,41 @@ public sealed class ReadingsEndpointTests : IClassFixture<IntegrationTestFixture
         body!["error"].ToString().Should().Be("ai_privacy_blocked");
     }
 
+    [Theory]
+    [InlineData("/api/readings")]
+    [InlineData("/api/readings/stream")]
+    [InlineData("/api/readings/guest")]
+    public async Task Acknowledging_a_soft_warning_only_works_with_active_access(string path)
+    {
+        var client = await CreateAuthenticatedClient();
+        var response = await client.PostAsJsonAsync(path, new CreateReadingRequest
+        {
+            SpreadType = SpreadType.SingleCard, Question = "needs rewrite", QuestionWarningAcknowledged = true
+        });
+        response.StatusCode.Should().Be(HttpStatusCode.PaymentRequired);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("question_requires_subscription");
+        (await client.GetFromJsonAsync<ReadingResult[]>("/api/readings/history")).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Pro_can_continue_a_soft_warning_in_the_stream_but_not_a_rejected_question()
+    {
+        var client = await CreateAuthenticatedSubscribedClient();
+        var request = new CreateReadingRequest
+        {
+            SpreadType = SpreadType.SingleCard, Question = "rejected", QuestionWarningAcknowledged = true
+        };
+        (await client.PostAsJsonAsync("/api/readings/stream", request)).StatusCode
+            .Should().Be(HttpStatusCode.UnprocessableEntity);
+        var result = await client.PostAsJsonAsync("/api/readings/stream", new CreateReadingRequest
+        {
+            SpreadType = SpreadType.SingleCard, Question = "needs rewrite", QuestionWarningAcknowledged = true
+        });
+        result.EnsureSuccessStatusCode();
+        (await result.Content.ReadAsStringAsync()).Should().Contain("\"type\":\"done\"");
+        (await client.GetFromJsonAsync<ReadingResult[]>("/api/readings/history"))!.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task Post_reading_without_token_returns_unauthorized()
     {

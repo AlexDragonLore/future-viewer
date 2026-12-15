@@ -34,10 +34,17 @@ const compactLabel = computed(() => {
     ? ` до ${new Date(props.subscription.expiresAt).toLocaleDateString('ru-RU')}` : ''
   return `${detail}${status.value}${expiry}. Открыть карточку пользователя`
 })
+
+function openDetails(event: MouseEvent) {
+  // Mobile WebKit doesn't focus a button when tapped. The dialog restores
+  // focus to the active element when it closes.
+  if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true })
+  emit('open')
+}
 </script>
 
 <template>
-  <button v-if="compact && (purchase || subscription?.isActive)" type="button" class="compact-subscription" :class="{ inactive: !subscription?.isActive }" :title="compactLabel" :aria-label="compactLabel" data-testid="admin-subscription-button" @click="emit('open')">
+  <button v-if="compact && (purchase || subscription?.isActive)" type="button" class="compact-subscription" :class="{ inactive: !subscription?.isActive }" :title="compactLabel" :aria-label="compactLabel" data-testid="admin-subscription-button" aria-haspopup="dialog" @click="openDetails">
     <Crown v-if="purchase" :size="14" aria-hidden="true" /><ShieldCheck v-else :size="14" aria-hidden="true" />
     <span v-if="purchase" data-testid="admin-subscription-purchase">{{ purchase.accessDays }}д</span>
   </button>

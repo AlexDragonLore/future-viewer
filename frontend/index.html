@@ -37,7 +37,7 @@
         background: radial-gradient(ellipse at 50% 43%, #211334 0, #100a1e 43%, #0b0618 75%);
         font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
         text-align: center; isolation: isolate;
-        transition: opacity 440ms ease, visibility 440ms;
+        transition: opacity 180ms ease, visibility 180ms;
       }
       .startup-splash::before {
         content: ''; position: absolute; inset: 18px; pointer-events: none;
@@ -104,7 +104,7 @@
       .startup-retry[hidden] { display: none; }
       .startup-retry:hover { background: rgba(216, 181, 121, .1); }
       .startup-retry:focus-visible { outline: 2px solid #ead4ad; outline-offset: 4px; }
-      .startup-leaving { opacity: 0; visibility: hidden; }
+      .startup-leaving { pointer-events: none; opacity: 0; visibility: hidden; }
       .startup-failed .startup-card { animation-play-state: paused; }
       @keyframes startup-shuffle {
         0%, 8% {
@@ -184,7 +184,7 @@
       </div>
     </div>
     <div id="app"></div>
-    <script src="/startup.js?v=20261014"></script>
+    <script src="/startup.js?v=20261215"></script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

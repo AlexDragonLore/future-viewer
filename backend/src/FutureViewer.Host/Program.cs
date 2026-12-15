@@ -31,6 +31,8 @@ var dataProtection = builder.Services.AddDataProtection().SetApplicationName("Fu
 if (builder.Configuration["DataProtection:KeysPath"] is { Length: > 0 } keysPath)
     dataProtection.PersistKeysToFileSystem(new DirectoryInfo(keysPath));
 builder.Services.AddSingleton<GuestReadingTickets>();
+builder.Services.AddSingleton<FutureViewer.DomainServices.Interfaces.IGuestReadingTickets>(
+    services => services.GetRequiredService<GuestReadingTickets>());
 builder.Services.Configure<SupportOptions>(builder.Configuration.GetSection(SupportOptions.SectionName));
 
 // Forwarded client addresses are security inputs for rate limits and payment
@@ -131,10 +133,16 @@ builder.Services.AddRateLimiter(options =>
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.OnRejected = static async (context, ct) =>
     {
-        context.HttpContext.Response.ContentType = "application/json";
-        await context.HttpContext.Response.WriteAsJsonAsync(
-            new { error = "rate_limited", message = "Слишком много запросов. Повторите позже." },
-            ct);
+        var response = context.HttpContext.Response;
+        var message = "Слишком много запросов. Повторите позже.";
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+        {
+            var seconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
+            response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var wait = seconds < 60 ? $"{seconds} сек." : $"{(seconds + 59) / 60} мин.";
+            message = $"Слишком много запросов. Попробуйте снова через {wait}";
+        }
+        await response.WriteAsJsonAsync(new { error = "rate_limited", message }, ct);
     };
 
     options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>

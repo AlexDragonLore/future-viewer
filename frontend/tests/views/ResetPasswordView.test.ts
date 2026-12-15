@@ -77,6 +77,18 @@ describe('ResetPasswordView', () => {
     expect(router.currentRoute.value.path).toBe('/')
   })
 
+  it.each([401, 404])('offers a new email instead of an unusable reset form for status %s', async status => {
+    resetPasswordMock.mockRejectedValue({ response: { status, data: { message: 'Invalid password reset token' } } })
+    const { wrapper } = await mountView()
+    for (const password of wrapper.findAll('input[type="password"]')) await password.setValue('newpass12')
+    await wrapper.find('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.text()).toContain('недействительна')
+    expect(wrapper.get('a').attributes('href')).toBe('/forgot-password')
+  })
+
   it('shows API error when reset fails', async () => {
     resetPasswordMock.mockRejectedValue({
       response: { data: { error: 'unauthorized', details: ['expired'] } },

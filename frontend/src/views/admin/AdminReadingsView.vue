@@ -71,6 +71,13 @@ function refresh() {
   pageNavigation++
   void store.loadReadings(true)
 }
+
+function openUser(event: MouseEvent, userId: string) {
+  // Tapping a button in WebKit does not always focus it. The drawer uses
+  // the active element as the return point when the reader closes it.
+  if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus({ preventScroll: true })
+  selectedUserId.value = userId
+}
 </script>
 
 <template>
@@ -124,7 +131,7 @@ function refresh() {
       <article v-for="reading in store.readings" :key="reading.id" class="reading-card" data-testid="admin-reading-row">
         <AdminReadingMessage :reading="reading">
           <template #identity>
-            <button v-if="reading.userId" class="user-link" :title="reading.userEmail ?? undefined" data-testid="admin-reading-user" @click="selectedUserId = reading.userId">{{ reading.userEmail ?? 'Открыть пользователя' }}</button>
+            <button v-if="reading.userId" class="user-link" :title="reading.userEmail ?? undefined" data-testid="admin-reading-user" aria-haspopup="dialog" @click="openUser($event, reading.userId)">{{ reading.userEmail ?? 'Открыть пользователя' }}</button>
             <span v-else class="guest-label" data-testid="admin-reading-guest" title="Анонимный гость">Гость</span>
           </template>
           <template #subscription><AdminSubscriptionBadge v-if="reading.userId" :subscription="reading.subscription" compact @open="selectedUserId = reading.userId" /></template>

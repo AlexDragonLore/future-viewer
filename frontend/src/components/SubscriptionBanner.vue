@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { ArrowRight, Check } from 'lucide-vue-next'
 import { paymentApi } from '@/api/paymentApi'
 import { extractApiError } from '@/api/httpClient'
@@ -16,9 +16,15 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'error', message: string): void
+  (e: 'busy', value: boolean): void
 }>()
 
 const loading = ref(false)
+let active = true
+onBeforeUnmount(() => {
+  active = false
+  if (loading.value) emit('busy', false)
+})
 const error = ref<string | null>(null)
 const offerAccepted = ref(false)
 const selectedTariff = ref('')
@@ -34,18 +40,29 @@ watch(() => publicConfig.paidProducts, products => {
   }
 }, { immediate: true })
 
+watch([selectedProduct, paymentsAvailable], () => {
+  offerAccepted.value = false
+  error.value = null
+})
+
 async function createPayment() {
   if (loading.value || !offerAccepted.value || !paymentsAvailable.value || !selectedProduct.value) return
-  const tariffCode = selectedProduct.value.tariffCode
+  const product = selectedProduct.value
+  const tariffCode = product.tariffCode
+  const ownerId = auth.userId
   loading.value = true
+  emit('busy', true)
   error.value = null
   try {
     await loadLegalDocuments()
+    if (!active || !paymentsAvailable.value || !offerAccepted.value || ownerId !== auth.userId
+        || product !== selectedProduct.value) return
     const result = await paymentApi.createAccessPayment({
       offerAccepted: offerAccepted.value,
       offerVersion: legalDocumentVersions.offer,
       tariffCode,
     })
+    if (!active || ownerId !== auth.userId) return
     if (result.confirmationUrl) {
       if (!isApprovedProcessorUrl(result.confirmationUrl, 'payment')) {
         error.value = 'Переход к непроверенному платёжному адресу заблокирован.'
@@ -64,6 +81,7 @@ async function createPayment() {
     emit('error', error.value)
   } finally {
     loading.value = false
+    if (active) emit('busy', false)
   }
 }
 </script>
@@ -103,14 +121,14 @@ async function createPayment() {
       </label>
     </fieldset>
     <label class="offer-acceptance">
-      <input v-model="offerAccepted" type="checkbox" data-testid="payment-offer-acceptance" />
-      <span>Принимаю условия <RouterLink to="/legal/offer">оферты</RouterLink></span>
+      <input v-model="offerAccepted" :disabled="loading" type="checkbox" data-testid="payment-offer-acceptance" />
+      <span>Принимаю условия <RouterLink to="/legal/offer" target="_blank" rel="noopener noreferrer">оферты</RouterLink></span>
     </label>
     <button class="checkout-button" :disabled="loading || !offerAccepted || !selectedProduct" @click="createPayment">
       <span>{{ loading ? 'Создаём платёж…' : props.buttonLabel ?? 'Оплатить доступ' }}</span>
       <ArrowRight v-if="!loading" :size="17" aria-hidden="true" />
     </button>
-    <div v-if="error" class="error">{{ error }}</div>
+    <div v-if="error" role="alert" class="error">{{ error }}</div>
   </div>
   <p v-else class="subscription-banner" data-testid="payments-unavailable">Оплата временно недоступна.</p>
 </template>
@@ -121,7 +139,8 @@ async function createPayment() {
   gap: 1rem;
   padding: 1.25rem;
   border-radius: 14px;
-  background: rgba(10, 6, 22, 0.38);
+  border: 1px solid var(--rule);
+  background: var(--panel);
 }
 .info {
   display: flex;
@@ -137,7 +156,7 @@ async function createPayment() {
 .description {
   font-size: 0.75rem;
   line-height: 1.6;
-  color: #a59bb6;
+  color: var(--subtle);
 }
 .tariff-options {
   display: grid;
@@ -221,8 +240,8 @@ async function createPayment() {
   gap: 0.2rem;
 }
 .tariff-period {
-  font-size: 0.72rem;
-  color: #a59bb6;
+  font-size: 0.8rem;
+  color: var(--subtle);
   white-space: nowrap;
 }
 .tariff-price {
@@ -270,15 +289,17 @@ async function createPayment() {
 }
 .offer-acceptance {
   display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
+  align-items: center;
+  gap: 0.6rem;
+  cursor: pointer;
+  min-height: 36px;
   color: #b3a7c3;
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   line-height: 1.5;
 }
 .offer-acceptance input {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
   margin-top: 0.12rem;
   accent-color: #f5c26b;

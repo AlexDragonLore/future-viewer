@@ -21,6 +21,7 @@ public sealed class AuthService
     private readonly IEmailLinkBuilder _links;
     private readonly PrivacyService? _privacy;
     private readonly IUnitOfWork? _unitOfWork;
+    private readonly GuestRegistrationService? _guestRegistration;
 
     public AuthService(
         IUserRepository users,
@@ -29,7 +30,8 @@ public sealed class AuthService
         IEmailSender email,
         IEmailLinkBuilder links,
         PrivacyService? privacy = null,
-        IUnitOfWork? unitOfWork = null)
+        IUnitOfWork? unitOfWork = null,
+        GuestRegistrationService? guestRegistration = null)
     {
         _users = users;
         _hasher = hasher;
@@ -38,6 +40,7 @@ public sealed class AuthService
         _links = links;
         _privacy = privacy;
         _unitOfWork = unitOfWork;
+        _guestRegistration = guestRegistration;
     }
 
     public async Task<RegisterResponse> RegisterAsync(
@@ -73,9 +76,10 @@ public sealed class AuthService
             EmailVerificationToken = HashToken(token),
             EmailVerificationSentAt = now
         };
+        var hasPreview = false;
         if (_privacy is not null && _unitOfWork is not null)
         {
-            await _unitOfWork.ExecuteInTransactionAsync(async innerCt =>
+            hasPreview = await _unitOfWork.ExecuteInTransactionAsync(async innerCt =>
             {
                 await _users.AddAsync(user, innerCt);
                 await _privacy.RecordRegistrationAsync(
@@ -85,7 +89,8 @@ public sealed class AuthService
                     userAgent,
                     correlationId ?? Guid.NewGuid().ToString("N"),
                     innerCt);
-                return true;
+                return _guestRegistration is not null &&
+                    await _guestRegistration.RememberAsync(user.Id, request.GuestReadingTicket, innerCt);
             }, ct);
         }
         else
@@ -93,7 +98,7 @@ public sealed class AuthService
             await _users.AddAsync(user, ct);
         }
 
-        await SendVerificationEmailAsync(normalized, token, ct);
+        await SendVerificationEmailAsync(normalized, token, hasPreview, ct);
 
         return new RegisterResponse
         {
@@ -125,15 +130,7 @@ public sealed class AuthService
         user.EmailVerificationSentAt = null;
         await _users.UpdateAsync(user, ct);
 
-        var (jwt, expires) = _jwt.CreateAccessToken(user);
-        return new AuthResponse
-        {
-            AccessToken = jwt,
-            ExpiresAt = expires,
-            UserId = user.Id,
-            Email = user.Email,
-            IsAdmin = user.IsAdmin
-        };
+        return await SignedInAsync(user, ct);
     }
 
     public async Task ResendVerificationAsync(ResendVerificationRequest request, CancellationToken ct = default)
@@ -153,7 +150,8 @@ public sealed class AuthService
         user.EmailVerificationSentAt = DateTime.UtcNow;
         await _users.UpdateAsync(user, ct);
 
-        await SendVerificationEmailAsync(normalized, token, ct);
+        var hasPreview = _guestRegistration is not null && await _guestRegistration.HasPreviewAsync(user.Id, ct);
+        await SendVerificationEmailAsync(normalized, token, hasPreview, ct);
     }
 
     public async Task<AuthResponse> LoginAsync(LoginRequest request, CancellationToken ct = default)
@@ -171,15 +169,7 @@ public sealed class AuthService
         if (!user.IsEmailVerified)
             throw new EmailNotVerifiedException("Email address is not verified");
 
-        var (token, expires) = _jwt.CreateAccessToken(user);
-        return new AuthResponse
-        {
-            AccessToken = token,
-            ExpiresAt = expires,
-            UserId = user.Id,
-            Email = user.Email,
-            IsAdmin = user.IsAdmin
-        };
+        return await SignedInAsync(user, ct);
     }
 
     public async Task ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken ct = default)
@@ -226,14 +216,20 @@ public sealed class AuthService
         user.SecurityVersion++;
         await _users.UpdateAsync(user, ct);
 
-        var (jwt, expires) = _jwt.CreateAccessToken(user);
+        return await SignedInAsync(user, ct);
+    }
+
+    private async Task<AuthResponse> SignedInAsync(User user, CancellationToken ct)
+    {
+        var (token, expires) = _jwt.CreateAccessToken(user);
         return new AuthResponse
         {
-            AccessToken = jwt,
+            AccessToken = token,
             ExpiresAt = expires,
             UserId = user.Id,
             Email = user.Email,
-            IsAdmin = user.IsAdmin
+            IsAdmin = user.IsAdmin,
+            GuestReading = _guestRegistration is null ? null : await _guestRegistration.ResumeAsync(user, ct)
         };
     }
 
@@ -245,11 +241,12 @@ public sealed class AuthService
                 "Подтверждение почты временно недоступно. Повторите позже или обратитесь в поддержку.");
     }
 
-    private async Task SendVerificationEmailAsync(string email, string token, CancellationToken ct)
+    private async Task SendVerificationEmailAsync(string email, string token, bool hasPreview, CancellationToken ct)
     {
         var link = _links.BuildVerificationLink(token);
-        var html = AuthEmailTemplate.Verification(link);
-        await _email.SendAsync(email, "Подтверждение регистрации — Вуаль Грядущего", html, ct);
+        var html = AuthEmailTemplate.Verification(link, hasPreview);
+        var subject = hasPreview ? "Подтвердите почту, чтобы дочитать расклад" : "Подтверждение почты — Вуаль Грядущего";
+        await _email.SendAsync(email, subject, html, ct);
     }
 
     private async Task SendPasswordResetEmailAsync(string email, string token, CancellationToken ct)

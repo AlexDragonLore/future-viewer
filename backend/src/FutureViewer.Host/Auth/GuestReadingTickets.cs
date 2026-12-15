@@ -3,24 +3,37 @@ using System.Text.Json;
 using FutureViewer.DomainServices;
 using FutureViewer.DomainServices.DTOs;
 using FutureViewer.DomainServices.Exceptions;
+using FutureViewer.DomainServices.Interfaces;
 using Microsoft.AspNetCore.DataProtection;
 
 namespace FutureViewer.Host.Auth;
 
 // The browser keeps only this encrypted continuation ticket, never the hidden text.
 // The database retains guest content for admins independently of ticket access.
-public sealed class GuestReadingTickets(IDataProtectionProvider provider)
+public sealed class GuestReadingTickets(IDataProtectionProvider provider) : IGuestReadingTickets
 {
     private readonly ITimeLimitedDataProtector _protector = provider
         .CreateProtector("FutureViewer.GuestReading.v1").ToTimeLimitedDataProtector();
 
     public GuestReadingResponse Issue(ReadingResult reading)
     {
+        var continuation = CreateContinuation(reading);
+        return new(Preview(reading), continuation.Ticket, continuation.ExpiresAt);
+    }
+
+    public GuestReadingContinuation CreateContinuation(ReadingResult reading)
+    {
         if (string.IsNullOrWhiteSpace(reading.Interpretation))
             throw new InvalidOperationException("The guest interpretation is empty.");
         var expiresAt = new DateTimeOffset(reading.CreatedAt, TimeSpan.Zero) + GuestReadingRetention.AccessDuration;
         var ticket = _protector.Protect(JsonSerializer.Serialize(reading), expiresAt);
-        return new(Preview(reading), ticket, expiresAt);
+        return new(ticket, expiresAt);
+    }
+
+    public Guid? TryReadId(string ticket)
+    {
+        try { return Read(ticket).Id; }
+        catch (NotFoundException) { return null; }
     }
 
     public ReadingResult Read(string? ticket)

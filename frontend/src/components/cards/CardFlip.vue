@@ -24,11 +24,8 @@ const compact = computed(() => w.value < 90)
     :style="{ width: w + 'px', height: h + 'px', '--card-rotation': rotation + 'deg' }"
   >
     <div class="card-inner" :class="{ 'is-flipped': faceUp }">
-      <div class="card-face card-back">
-        <div class="card-back-pattern"></div>
-        <div class="card-back-emblem">✦</div>
-      </div>
-      <div class="card-face card-front" :style="{ transform: `rotateY(180deg) rotate(var(--card-rotation))` }">
+      <div class="card-face card-back"></div>
+      <div class="card-face card-front">
         <div v-if="card" class="card-front-inner">
           <img
             v-if="card.imagePath"
@@ -63,7 +60,7 @@ const compact = computed(() => w.value < 90)
   width: 100%;
   height: 100%;
   transform-style: preserve-3d;
-  transition: transform 0.8s cubic-bezier(0.3, 0.9, 0.2, 1);
+  transition: transform 0.6s cubic-bezier(0.3, 0.9, 0.2, 1);
   will-change: transform;
 }
 
@@ -85,32 +82,11 @@ const compact = computed(() => w.value < 90)
 }
 
 .card-back {
-  background:
-    radial-gradient(circle at center, rgba(245, 194, 107, 0.25), transparent 65%),
-    linear-gradient(135deg, #1a0a2e 0%, #2a1248 50%, #13082a 100%);
+  background: #241937 url('@/assets/tarot/back.svg') center / 100% 100% no-repeat;
+  border: none;
 }
-
-.card-back-pattern {
-  position: absolute;
-  inset: 6px;
-  border: 1px solid rgba(245, 194, 107, 0.35);
-  border-radius: 8px;
-  background:
-    repeating-linear-gradient(45deg, rgba(245, 194, 107, 0.05) 0 2px, transparent 2px 8px);
-}
-
-.card-back-emblem {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 3rem;
-  color: rgba(245, 194, 107, 0.8);
-  text-shadow: 0 0 16px rgba(245, 194, 107, 0.9);
-}
-
 .card-front {
+  transform: rotateY(180deg);
   background: linear-gradient(180deg, #2a1248 0%, #13082a 100%);
   display: flex;
   align-items: center;
@@ -130,7 +106,7 @@ const compact = computed(() => w.value < 90)
   border-radius: 11px;
   display: block;
   user-select: none;
-  transform: translateZ(0);
+  transform: rotate(var(--card-rotation));
 }
 
 .card-name-overlay {

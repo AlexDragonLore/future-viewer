@@ -130,6 +130,46 @@ public sealed class HistorySummaryEndpointTests(IntegrationTestFixture fixture) 
         db.ChangeTracker.Entries().Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task Search_filters_owned_visible_rows_before_paging_and_finds_card_names()
+    {
+        const string url = "/api/readings/history/search";
+        var (client, owner) = await Owner();
+        var (_, other) = await Owner();
+        (await fixture.CreateClient().PostAsJsonAsync(url, new { query = "Текст" }))
+            .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await client.PostAsJsonAsync(url, new { query = new string('я', 201) }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var first = Reading(owner.UserId, "Перелёт летом 100%_");
+        var card = await db.TarotCards.FirstAsync(c => c.Name == "Звезда");
+        first.Cards.Add(new ReadingCard { Card = card, CardId = card.Id, Position = 0, IsReversed = false });
+        var hidden = Reading(owner.UserId, "Перелёт");
+        hidden.DeletedFromHistoryAt = DateTime.UtcNow;
+        var unsaved = Reading(owner.UserId, "Перелёт");
+        unsaved.SavedToHistory = false;
+        db.Readings.AddRange(first, Reading(owner.UserId, "Ещё перелёт"), hidden, unsaved,
+            Reading(other.UserId, "Перелёт"), Reading(null, "Перелёт"));
+        await db.SaveChangesAsync();
+
+        async Task<ReadingHistoryPageDto> Search(string query, int page = 1)
+        {
+            var response = await client.PostAsJsonAsync(url, new { query, page, pageSize = 1, userId = other.UserId });
+            response.EnsureSuccessStatusCode();
+            response.Headers.CacheControl!.NoStore.Should().BeTrue();
+            return (await response.Content.ReadFromJsonAsync<ReadingHistoryPageDto>())!;
+        }
+        var result = await Search(" ПЕРЕЛЕТ ");
+        result.Total.Should().Be(2);
+        (await Search("перелёт", 2)).Items.Single().Id.Should().NotBe(result.Items.Single().Id);
+        (await Search("карта дня")).Total.Should().Be(2);
+        (await Search("звезда")).Items.Single().Id.Should().Be(first.Id);
+        (await Search("%_")).Items.Single().Id.Should().Be(first.Id);
+        (await Search("чужой")).Total.Should().Be(0);
+    }
+
     private static Reading Reading(Guid? owner, string question) => new()
     {
         UserId = owner, Question = question, SpreadType = SpreadType.SingleCard,

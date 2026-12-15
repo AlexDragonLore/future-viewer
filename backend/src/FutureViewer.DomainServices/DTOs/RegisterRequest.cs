@@ -4,6 +4,7 @@ public sealed class RegisterRequest
 {
     public required string Email { get; init; }
     public required string Password { get; init; }
+    public string? GuestReadingTicket { get; init; }
     public bool OfferAccepted { get; init; }
     public bool PrivacyAcknowledged { get; init; }
     public bool PersonalDataConsentAccepted { get; init; }

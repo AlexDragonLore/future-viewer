@@ -55,6 +55,7 @@ async function mountResult(withReading: Reading | null, setup?: () => void): Pro
     history: createMemoryHistory(),
     routes: [
       { path: '/', name: 'home', component: { template: '<div>home</div>' } },
+      { path: '/history', name: 'history', component: { template: '<div />' } },
       { path: '/result', name: 'result', component: ResultView },
       { path: '/auth', name: 'auth', component: { template: '<div>auth</div>' } },
       { path: '/legal/:document', component: { template: '<div>legal</div>' } },
@@ -212,7 +213,7 @@ describe('ResultView', () => {
 
     await mountResult({ ...sample, interpretation: null })
     await flushPromises()
-    await vi.advanceTimersByTimeAsync(80)
+    await vi.advanceTimersByTimeAsync(160)
     scrollIntoView.mockClear()
     scrollTo.mockClear()
     window.dispatchEvent(new WheelEvent('wheel'))
@@ -224,7 +225,7 @@ describe('ResultView', () => {
     store.streamingDone = false
     store.streamingText = 'Новый фрагмент интерпретации.'
     await flushPromises()
-    await vi.advanceTimersByTimeAsync(80)
+    await vi.advanceTimersByTimeAsync(160)
 
     expect(scrollIntoView).not.toHaveBeenCalled()
     expect(scrollTo).not.toHaveBeenCalled()
@@ -275,7 +276,7 @@ describe('ResultView', () => {
     expect(getReading).toHaveBeenCalledWith(sample.id)
     expect(router.currentRoute.value.path).toBe('/result')
     expect(wrapper.get('.prose-mystic').text()).toContain(sample.interpretation)
-    expect(wrapper.get('[data-testid="guest-opened-free"]').text()).toBe('Полное толкование открыто бесплатно')
+    expect(wrapper.get('[data-testid="guest-opened"]').text()).toBe('Полное толкование открыто')
     expect(wrapper.find('[data-testid="guest-unlock"]').exists()).toBe(false)
   })
 
@@ -317,11 +318,11 @@ describe('ResultView', () => {
 
   it('offers the current server product only after the full text is visible and uses the existing consent-aware checkout', async () => {
     const { wrapper } = await mountResult(sample, enableFreeAccountCheckout)
-    expect(wrapper.get('.prose-mystic').text()).toContain(sample.interpretation)
+    expect(wrapper.get('.prose-mystic').text()).toBe(sample.interpretation)
     const offer = wrapper.get('[data-testid="result-paid-offer"]')
     expect(offer.text()).toContain('640')
     expect(offer.text()).toContain('45 дней')
-    expect(offer.text()).toContain('Для следующих раскладов: все 3 формата без лимита')
+    expect(offer.text()).toContain('Все три формата для следующих раскладов')
     expect(offer.text()).toContain('Оплатить следующие расклады')
     expect(offer.get('button').attributes('disabled')).toBeDefined()
     expect(createPayment).not.toHaveBeenCalled()

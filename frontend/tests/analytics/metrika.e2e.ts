@@ -31,6 +31,7 @@ async function analyticsFixture(context: BrowserContext) {
         body = guestResponse()
         break
       case '/api/readings/guest/preview': body = previewReading; break
+      case `/api/readings/${fullReading.id}`:
       case '/api/readings/guest/unlock': body = fullReading; break
       case `/api/readings/${fullReading.id}`: body = fullReading; break
       case '/api/auth/verify-email':
@@ -81,7 +82,7 @@ test('consented guest funnel counts successful verification and unlock once acro
   await page.getByLabel('Пароль', { exact: true }).fill('PRIVATE_PASSWORD123')
   await page.getByTestId('personal-data-consent-acceptance').check()
   await page.getByRole('button', { name: 'Создать', exact: true }).click()
-  await expect(page.getByText(/Мы отправили письмо на/)).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Проверь почту' })).toBeVisible()
   await expect.poll(() => analytics.goals()).toContain('registration_submitted')
 
   const emailTab = await context.newPage()

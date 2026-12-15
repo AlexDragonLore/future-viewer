@@ -14,9 +14,7 @@ defineEmits<{ (e: 'shuffle'): void }>()
     <div class="deck-stack">
       <div class="deck-card deck-card-3"></div>
       <div class="deck-card deck-card-2"></div>
-      <div class="deck-card deck-card-1">
-        <div class="deck-emblem">✦</div>
-      </div>
+      <div class="deck-card deck-card-1"></div>
     </div>
   </button>
 </template>
@@ -33,7 +31,7 @@ defineEmits<{ (e: 'shuffle'): void }>()
 
 .deck-button:disabled {
   cursor: wait;
-  opacity: 0.6;
+  opacity: 1;
 }
 
 .deck-stack {
@@ -47,9 +45,7 @@ defineEmits<{ (e: 'shuffle'): void }>()
   inset: 0;
   border-radius: 12px;
   border: 1px solid rgba(245, 194, 107, 0.6);
-  background:
-    radial-gradient(circle at center, rgba(245, 194, 107, 0.25), transparent 65%),
-    linear-gradient(135deg, #1a0a2e 0%, #2a1248 50%, #13082a 100%);
+  background: #241937 url('@/assets/tarot/back.svg') center / 100% 100% no-repeat;
   box-shadow:
     0 0 24px rgba(245, 194, 107, 0.25),
     inset 0 0 30px rgba(245, 194, 107, 0.12);
@@ -68,17 +64,6 @@ defineEmits<{ (e: 'shuffle'): void }>()
   transform: translate(6px, -6px);
   z-index: 1;
   opacity: 0.7;
-}
-
-.deck-emblem {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 3rem;
-  color: rgba(245, 194, 107, 0.9);
-  text-shadow: 0 0 20px rgba(245, 194, 107, 0.9);
 }
 
 .deck-button:hover:not(:disabled) .deck-card-1 {

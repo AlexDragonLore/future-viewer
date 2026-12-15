@@ -33,10 +33,22 @@ export const useReadingStore = defineStore('reading', () => {
   const streamingText = ref('')
   const streamingDone = ref(false)
   const cardsReady = ref(false)
+  let requestId = 0
   let streamBuffer = ''
   let streamFlushRaf: number | null = null
 
   resetOnAccountChange({ current, loading, error, pending, workflowIssue, guestUnlockBlocked, streamingText, streamingDone, cardsReady }, cancelStreamFlush)
+
+  // Only the latest reading may update this store, including when a previous
+  // stream finishes in the background after the reader left its result page.
+  function beginRequest() {
+    const id = ++requestId
+    const session = accountSessionVersion()
+    cancelStreamFlush()
+    loading.value = true
+    error.value = null
+    return () => id === requestId && session === accountSessionVersion()
+  }
 
   function flushStreamBuffer() {
     streamFlushRaf = null
@@ -80,12 +92,11 @@ export const useReadingStore = defineStore('reading', () => {
 
   function createGuest(question: string, signal?: AbortSignal) {
     reset()
-    loading.value = true
-    const session = accountSessionVersion()
+    const isCurrent = beginRequest()
     trackGoal('guest_reading_started')
     const cardsPromise = readingApi.createGuest(question, useDeckStore().current, signal)
       .then((response) => {
-        if (session !== accountSessionVersion() || signal?.aborted) throw new DOMException('Сеанс изменён', 'AbortError')
+        if (!isCurrent() || signal?.aborted) throw new DOMException('Сеанс изменён', 'AbortError')
         saveGuestContinuation({ ticket: response.ticket, expiresAt: response.expiresAt })
         current.value = response.reading
         cardsReady.value = true
@@ -94,13 +105,13 @@ export const useReadingStore = defineStore('reading', () => {
         return response.reading
       })
       .catch((e) => {
-        if (session === accountSessionVersion() && !signal?.aborted) {
+        if (isCurrent() && !signal?.aborted) {
           error.value = extractApiError(e, 'Не удалось открыть расклад. Попробуйте ещё раз.')
         }
         throw e
       })
       .finally(() => {
-        if (session === accountSessionVersion()) loading.value = false
+        if (isCurrent()) loading.value = false
       })
     return { cardsPromise, donePromise: cardsPromise.then(() => undefined) }
   }
@@ -111,9 +122,7 @@ export const useReadingStore = defineStore('reading', () => {
     const authenticated = auth.isAuthenticated
     const unlocked = authenticated ? getUnlockedGuestReading(auth.userId) : null
     if (!continuation && !unlocked) return false
-    const session = accountSessionVersion()
-    loading.value = true
-    error.value = null
+    const isCurrent = beginRequest()
     guestUnlockBlocked.value = false
     const applyReading = (result: Reading) => {
       cancelStreamFlush()
@@ -128,7 +137,7 @@ export const useReadingStore = defineStore('reading', () => {
           ? await readingApi.unlockGuest(continuation.ticket)
           : await readingApi.guestPreview(continuation.ticket)
         : await readingApi.get(unlocked!.readingId)
-      if (session !== accountSessionVersion()) return false
+      if (!isCurrent()) return false
       applyReading(result)
       if (authenticated && continuation) {
         trackGoalOnce('guest_reading_unlocked', result.id)
@@ -140,7 +149,7 @@ export const useReadingStore = defineStore('reading', () => {
       }
       return true
     } catch (e) {
-      if (session === accountSessionVersion()) {
+      if (isCurrent()) {
         error.value = extractApiError(e, 'Не удалось восстановить расклад. Попробуйте ещё раз.')
         const response = (e as { response?: { status?: number; data?: { error?: string } } }).response
         const status = response?.status
@@ -152,24 +161,23 @@ export const useReadingStore = defineStore('reading', () => {
           guestUnlockBlocked.value = status === 402 || response?.data?.error === 'quota_exceeded'
           try {
             const preview = current.value?.isPreview ? current.value : await readingApi.guestPreview(continuation.ticket)
-            if (session === accountSessionVersion()) applyReading(preview)
+            if (isCurrent()) applyReading(preview)
           } catch {
             // Keep the unlock error and ticket so the preview can be restored later.
           }
-          if (session === accountSessionVersion()) void useAuthStore().refreshSubscription({ force: true })
+          if (isCurrent()) void useAuthStore().refreshSubscription({ force: true })
         }
       }
       return false
     } finally {
-      if (session === accountSessionVersion()) loading.value = false
+      if (isCurrent()) loading.value = false
     }
   }
 
   async function create(spreadType: SpreadType, question: string, questionWarningAcknowledged = false) {
     clearUnlockedGuestReading()
     reset()
-    loading.value = true
-    const session = accountSessionVersion()
+    const isCurrent = beginRequest()
     try {
       const result = await readingApi.create(
         spreadType,
@@ -177,17 +185,17 @@ export const useReadingStore = defineStore('reading', () => {
         useDeckStore().current,
         questionWarningAcknowledged,
       )
-      if (session !== accountSessionVersion()) throw new DOMException('Сеанс изменён', 'AbortError')
+      if (!isCurrent()) throw new DOMException('Сеанс изменён', 'AbortError')
       current.value = result
       streamingText.value = result.interpretation ?? ''
       streamingDone.value = true
       cardsReady.value = true
       void useAuthStore().refreshSubscription({ force: true })
     } catch (e) {
-      if (session === accountSessionVersion()) error.value = extractApiError(e, 'Не удалось создать расклад')
+      if (isCurrent()) error.value = extractApiError(e, 'Не удалось создать расклад')
       throw e
     } finally {
-      if (session === accountSessionVersion()) loading.value = false
+      if (isCurrent()) loading.value = false
     }
   }
 
@@ -198,15 +206,8 @@ export const useReadingStore = defineStore('reading', () => {
     questionWarningAcknowledged = false,
   ) {
     clearUnlockedGuestReading()
-    loading.value = true
-    error.value = null
-    current.value = null
-    cancelStreamFlush()
-    streamingText.value = ''
-    streamingDone.value = false
-    cardsReady.value = false
-
-    const session = accountSessionVersion()
+    reset()
+    const isCurrent = beginRequest()
     const deckType = useDeckStore().current
 
     let resolveCards!: (reading: Reading) => void
@@ -219,17 +220,17 @@ export const useReadingStore = defineStore('reading', () => {
     const donePromise = readingApi
       .createStream(spreadType, question, deckType, {
         onCards: (reading) => {
-          if (session !== accountSessionVersion()) return
+          if (!isCurrent() || cardsReady.value) return
           current.value = reading
           cardsReady.value = true
           resolveCards(reading)
         },
         onChunk: (delta) => {
-          if (session !== accountSessionVersion()) return
+          if (!isCurrent()) return
           appendStreamingChunk(delta)
         },
         onDone: () => {
-          if (session !== accountSessionVersion()) return
+          if (!isCurrent() || !cardsReady.value) return
           flushStreamBuffer()
           streamingDone.value = true
           if (current.value) {
@@ -238,8 +239,15 @@ export const useReadingStore = defineStore('reading', () => {
           void useAuthStore().refreshSubscription({ force: true })
         },
       }, signal, questionWarningAcknowledged)
+      .then(() => {
+        if (!isCurrent()) {
+          rejectCards(new DOMException('Сеанс изменён', 'AbortError'))
+        } else if (!cardsReady.value) {
+          throw new Error('Сервис не вернул карты. Проверь историю перед повторной попыткой.')
+        }
+      })
       .catch((e) => {
-        if (session !== accountSessionVersion()) {
+        if (!isCurrent()) {
           rejectCards(e)
           throw e
         }
@@ -251,23 +259,24 @@ export const useReadingStore = defineStore('reading', () => {
 
         const msg = extractApiError(e, 'Не удалось создать расклад')
         error.value = msg
-        const text = streamingText.value ? `${streamingText.value}\n\n> ${msg}` : msg
-        streamingText.value = text
         streamingDone.value = true
         if (current.value) {
-          current.value = { ...current.value, interpretation: text }
+          current.value = { ...current.value, interpretation: streamingText.value }
+          void useAuthStore().refreshSubscription({ force: true })
         }
         if (!cardsReady.value) rejectCards(e)
         throw e
       })
       .finally(() => {
-        if (session === accountSessionVersion()) loading.value = false
+        if (isCurrent()) loading.value = false
       })
 
     return { cardsPromise, donePromise }
   }
 
   function reset() {
+    requestId++
+    loading.value = false
     current.value = null
     error.value = null
     guestUnlockBlocked.value = false

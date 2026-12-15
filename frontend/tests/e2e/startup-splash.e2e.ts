@@ -46,14 +46,24 @@ async function holdApplicationModule(page: Page) {
   return release
 }
 
+async function deferEntryForScreenshot(page: Page) {
+  await page.route(/\/src\/main\.ts(?:\?.*)?$/, route => route.fulfill({
+    contentType: 'text/javascript',
+    body: "window.addEventListener('qa:release', () => import('/src/main.ts?startup-test'), { once: true })",
+  }), { times: 1 })
+  return () => page.evaluate(() => window.dispatchEvent(new Event('qa:release')))
+}
+
 test.beforeEach(async ({ page }) => {
   await mockRequests(page)
 })
 
-test('shows the deck before application JS and reveals the first route without repeating on navigation', async ({ page }, testInfo) => {
-  const release = await holdApplicationModule(page)
+test('shows the deck before application JS and reveals the first route without repeating on navigation', async ({ page, browserName }, testInfo) => {
+  // WebKit waits for network completion before capturing the first frame.
+  // Defer fetching the actual entry there so the startup controller can render.
+  const release = browserName === 'webkit' ? await deferEntryForScreenshot(page) : await holdApplicationModule(page)
   try {
-    await page.goto('/', { waitUntil: 'commit' })
+    await page.goto('/', { waitUntil: browserName === 'webkit' ? 'load' : 'commit' })
     const splash = page.locator('#startup-splash')
     await expect(splash).toBeVisible()
     await expect(page.locator('.startup-card')).toHaveCount(7)
@@ -73,7 +83,7 @@ test('shows the deck before application JS and reveals the first route without r
     await page.screenshot({ path: screenshot })
     await testInfo.attach('Initial shuffling deck', { path: screenshot, contentType: 'image/png' })
 
-    release()
+    await release()
     await expect(page.locator('.home-page')).toBeVisible()
     await expect(splash).toHaveCount(0)
     await expect(page.locator('body')).not.toHaveClass(/startup-pending/)
@@ -87,8 +97,20 @@ test('shows the deck before application JS and reveals the first route without r
     await expect(splash).toHaveCount(0)
     await expect(page.locator('body')).not.toHaveClass(/startup-pending/)
   } finally {
-    release()
+    await release()
   }
+})
+
+test('a mounted form accepts input even when the next animation frame is suspended', async ({ page }) => {
+  await page.clock.install()
+  await page.clock.pauseAt(new Date())
+  await page.goto('/forgot-password')
+  const email = page.getByLabel('Электронная почта', { exact: true })
+  await expect(email).toBeAttached()
+  // A background email tab may have no animation frames until it is foregrounded.
+  await expect(page.locator('#app')).not.toHaveAttribute('inert', { timeout: 1500 })
+  await email.fill('test@example.com')
+  await expect(email).toHaveValue('test@example.com')
 })
 
 test('reduced motion keeps the deck still and skips the minimum presentation delay', async ({ page }) => {
@@ -140,6 +162,8 @@ test('a stalled download offers retry and still recovers when the application ar
   try {
     await page.goto('/', { waitUntil: 'commit' })
     await expect(page.locator('#startup-splash')).toBeVisible()
+    // The static splash can paint before startup.js installs its watchdog.
+    await expect(page.locator('body')).toHaveClass(/startup-pending/)
     await expect(page.locator('#startup-retry')).toBeHidden()
     await page.clock.fastForward(12_100)
     await expect(page.locator('#startup-retry')).toBeVisible()

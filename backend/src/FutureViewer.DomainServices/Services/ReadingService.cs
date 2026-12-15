@@ -73,6 +73,7 @@ public sealed class ReadingService
         var saveToHistory = userId is not null;
         var questionValidation = await ValidateQuestionAccessAsync(
             privacy.SafeText,
+            userId,
             request.QuestionWarningAcknowledged,
             ct);
         var drawn = await _deck.DrawAsync(spread.CardCount, ct);
@@ -137,6 +138,7 @@ public sealed class ReadingService
         await _subscription.EnsureReadingAllowedAsync(uid, spread.Type, ct);
         var questionValidation = await ValidateQuestionAccessAsync(
             privacy.SafeText,
+            uid,
             request.QuestionWarningAcknowledged,
             ct);
         var drawn = await _deck.DrawAsync(spread.CardCount, ct);
@@ -221,12 +223,12 @@ public sealed class ReadingService
     }
 
     public async Task<ReadingHistoryPageDto> GetHistorySummaryAsync(
-        Guid userId, int page, int pageSize, CancellationToken ct = default)
+        Guid userId, int page, int pageSize, string? search = null, CancellationToken ct = default)
     {
         var safeSize = Math.Clamp(pageSize, 1, 100);
         var safePage = Math.Clamp(page, 1, int.MaxValue / safeSize);
-        var rows = await _repo.GetHistorySummaryAsync(userId, (safePage - 1) * safeSize, safeSize, ct);
-        var total = await _repo.CountHistoryAsync(userId, ct);
+        var rows = await _repo.GetHistorySummaryAsync(userId, (safePage - 1) * safeSize, safeSize, search, ct);
+        var total = await _repo.CountHistoryAsync(userId, search, ct);
         foreach (var row in rows) row.SpreadName = Spread.From(row.SpreadType).Name;
         return new ReadingHistoryPageDto { Items = rows, Total = total, Page = safePage, PageSize = safeSize };
     }
@@ -253,6 +255,7 @@ public sealed class ReadingService
 
     private async Task<QuestionValidationResult> ValidateQuestionAccessAsync(
         string safeQuestion,
+        Guid? userId,
         bool warningAcknowledged,
         CancellationToken ct)
     {
@@ -277,6 +280,10 @@ public sealed class ReadingService
                 QuestionValidationPolicy.ToWireStatus(validation.Status),
                 suggestedQuestion);
         }
+
+        if (userId is not { } uid || !await _subscription.HasActiveSubscriptionAsync(uid, ct))
+            throw new QuestionRequiresSubscriptionException(
+                QuestionValidationPolicy.SubscriptionRequiredMessage, validation.Reason, suggestedQuestion);
 
         return new QuestionValidationResult
         {
@@ -310,7 +317,7 @@ public sealed class ReadingService
                 decision.SafeResponse);
     }
 
-    private static ReadingResult Map(Reading reading, Spread spread)
+    internal static ReadingResult Map(Reading reading, Spread spread)
         => Map(reading, spread, reading.Question, reading.AiInterpretation);
 
     private static ReadingResult Map(

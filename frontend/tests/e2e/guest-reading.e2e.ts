@@ -12,7 +12,11 @@ async function mockApi(context: BrowserContext, introAvailable = true) {
       case '/api/public/config': body = { supportEmail: '', paymentsEnabled: false }; break
       case '/api/public/legal-documents': body = legalDocumentsResponse; break
       case '/api/auth/register':
-        expect(route.request().postDataJSON()).toMatchObject({ personalDataConsentAccepted: true, optionalConsents: { personalization: false, marketing: false, analytics: false } })
+        expect(route.request().postDataJSON()).toMatchObject({
+          guestReadingTicket: 'qa-encrypted-ticket', personalDataConsentAccepted: true,
+          optionalConsents: { personalization: false, marketing: false, analytics: false },
+        })
+        expect(route.request().postData()).not.toContain(previewReading.question)
         await route.fulfill({ status: 202, json: { userId: '00000000-0000-0000-0000-000000000000', email: 'qa@example.com', verificationRequired: true } })
         return
       case '/api/readings/guest':
@@ -86,19 +90,21 @@ test('guest preview with their own question survives reload and email verificati
   await page.getByLabel('Пароль', { exact: true }).fill('test-password123')
   await page.getByTestId('personal-data-consent-acceptance').check()
   await page.getByRole('button', { name: 'Создать', exact: true }).click()
-  await expect(page.getByText('Мы отправили письмо на qa@example.com.', { exact: false })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Проверь почту' })).toBeVisible()
+  await expect(page.getByRole('status')).toContainText('qa@example.com')
+  await expect(page.getByText('Если адрес уже подтверждён, просто войди.')).toBeVisible()
   const emailTab = await context.newPage()
   await emailTab.goto('/verify-email#token=qa-email-token')
   await expect(emailTab).toHaveURL(/\/result$/, { timeout: 10000 })
   await expect(emailTab.getByRole('heading', { name: 'Следующий шаг' })).toBeVisible({ timeout: 15000 })
   await expect(emailTab.getByTestId('guest-unlock')).toHaveCount(0)
   await expect(emailTab.getByRole('img', { name: 'Солнце' })).toBeVisible()
-  await expect(emailTab.getByTestId('guest-opened-free')).toContainText('Полное толкование открыто бесплатно')
+  await expect(emailTab.getByTestId('guest-opened')).toContainText('Полное толкование открыто')
   await expect(page).toHaveURL(/\/result$/, { timeout: 10000 })
   await expect(page.getByRole('heading', { name: 'Следующий шаг' })).toBeVisible({ timeout: 15000 })
   await expect(page.locator('.prose-mystic')).toContainText('где хочется больше поддержки?', { timeout: 15000 })
   await expect(page.getByTestId('guest-unlock')).toHaveCount(0)
-  await expect(page.getByTestId('guest-opened-free')).toBeVisible()
+  await expect(page.getByTestId('guest-opened')).toBeVisible()
   const reference = await page.evaluate(() => localStorage.getItem('fv_guest_reading_unlocked_v1'))
   expect(reference).toContain(fullReading.id)
   expect(reference).toContain(verifiedAuth.userId)
@@ -122,6 +128,58 @@ test('guest preview with their own question survives reload and email verificati
   expect(calls.create).toBe(1)
   expect(calls.unlock).toBeGreaterThanOrEqual(1)
   expect(calls.get).toBeGreaterThanOrEqual(2)
+})
+
+test('a verification link in a clean browser resumes the original reading without a second question', async ({ page, context }) => {
+  const calls = await mockApi(context)
+  await context.route('**/api/auth/verify-email', route => route.fulfill({ json: {
+    ...verifiedAuth,
+    guestReading: { ticket: 'reissued-ticket', expiresAt: new Date(Date.now() + 60_000).toISOString() },
+  } }))
+  const ticket = page.waitForRequest(r => r.url().endsWith('/api/readings/guest/unlock'))
+  await page.goto('/verify-email#token=qa-inbox')
+  await expect(page.getByTestId('guest-opened')).toBeVisible()
+  expect((await ticket).postDataJSON()).toMatchObject({ ticket: 'reissued-ticket' })
+  await expect(page.locator('.reading-question')).toContainText(previewReading.question)
+  await expect(page.locator('.card-entry')).toHaveCount(3)
+  await expect(page.getByRole('heading', { name: 'Следующий шаг' })).toBeVisible()
+  await expect(page).toHaveURL(/\/result$/)
+  expect(calls.create).toBe(0)
+  expect(calls.unlock).toBe(1)
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(previewReading.question)
+  await page.reload()
+  await expect(page.getByTestId('guest-opened')).toBeVisible()
+  expect(calls.unlock).toBe(1)
+  expect(calls.get).toBe(1)
+})
+
+test('a verification network failure is retryable without exposing the token, and an old link keeps the active session', async ({ page, context }) => {
+  const calls = await mockApi(context)
+  let attempts = 0
+  await context.route('**/api/auth/verify-email', route => {
+    attempts++
+    expect(route.request().headers().authorization).toBeUndefined()
+    if (attempts === 1) return route.abort('failed')
+    if (attempts === 2) return route.fulfill({ json: {
+      ...verifiedAuth,
+      guestReading: { ticket: 'reissued-ticket', expiresAt: new Date(Date.now() + 60_000).toISOString() },
+    } })
+    return route.fulfill({ status: 401, json: { error: 'unauthorized', message: 'Verification token has expired' } })
+  })
+  await page.goto('/verify-email#token=qa-inbox')
+  const retry = page.getByRole('button', { name: 'Повторить подтверждение' })
+  await expect(retry).toBeVisible()
+  await expect(page).toHaveURL(/\/verify-email$/)
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain('qa-inbox')
+  await retry.click()
+  await expect(page.getByTestId('guest-opened')).toBeVisible()
+  await page.goto('/verify-email#token=expired')
+  await expect(page.getByText('Эта ссылка уже использована или устарела.')).toBeVisible()
+  await expect(retry).toHaveCount(0)
+  await page.getByRole('link', { name: 'Вернуться к раскладу', exact: true }).click()
+  await expect(page.getByTestId('guest-opened')).toBeVisible()
+  expect(attempts).toBe(3)
+  expect(calls).toEqual({ create: 0, unlock: 1, get: 1 })
 })
 
 test('an unlocked guest reference cannot restore the result for a different account', async ({ page, context }) => {
@@ -231,15 +289,11 @@ test('guest API errors return to a usable home instead of authentication', async
   await page.getByRole('button', { name: 'Открыть 3 карты бесплатно' }).click()
   await expect(page.getByTestId('question-validation')).toContainText('Слишком много запросов')
   await expect(page).toHaveURL(/\/$/)
-  const question = page.getByRole('textbox', { name: 'Твой вопрос', exact: true })
-  const start = page.getByRole('button', { name: 'Открыть 3 карты бесплатно' })
-  await expect(question).toHaveValue('')
-  await expect(start).toBeDisabled()
-  await question.fill(previewReading.question)
-  await expect(start).toBeEnabled()
-  await start.click()
-  await expect(page).toHaveURL(/\/result$/, { timeout: 15000 })
+  await expect(page.getByRole('button', { name: 'Открыть 3 карты бесплатно' })).toBeEnabled()
+  await expect(page.getByRole('textbox', { name: 'Твой вопрос', exact: true })).toHaveValue(previewReading.question)
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(previewReading.question)
+  expect(calls.create).toBe(0)
+  await page.getByRole('button', { name: 'Открыть 3 карты бесплатно' }).click()
   await expect(page.getByTestId('guest-unlock')).toBeVisible({ timeout: 10000 })
-  expect(attempts).toBe(2)
   expect(calls.create).toBe(1)
 })

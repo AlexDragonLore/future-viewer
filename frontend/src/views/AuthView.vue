@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import axios from 'axios'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { Eye, EyeOff, MailCheck, Sparkles } from 'lucide-vue-next'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/useAuthStore'
 import { extractApiError } from '@/api/httpClient'
@@ -14,7 +15,10 @@ const router = useRouter()
 const route = useRoute()
 
 const mode = ref<'login' | 'register'>(route.query.mode === 'register' ? 'register' : 'login')
-const continuesReading = Boolean(getGuestContinuation())
+const preview = ref(getGuestContinuation())
+const continuesReading = computed(() => Boolean(preview.value))
+const previewUntil = computed(() => preview.value && new Date(preview.value.expiresAt)
+  .toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }))
 watch(mode, (value) => {
   if (value === 'register') trackGoal('registration_started')
 }, { immediate: true })
@@ -37,6 +41,53 @@ const info = ref<string | null>(route.query.accountDeletion === 'requested'
   ? 'Запрос на удаление аккаунта принят. Вход заблокирован, сеанс завершён. По вопросам выполнения запроса обратитесь к оператору через раздел «Права и обращения».'
   : null)
 const needsVerification = ref(false)
+const showPassword = ref(false)
+const confirmedAddress = ref('')
+const title = ref<HTMLElement>()
+const emailField = ref<HTMLInputElement>()
+const remaining = ref(0)
+let nextSend = 0
+let lastAddress = ''
+let timer: ReturnType<typeof setInterval> | undefined
+
+function updateCooldown() {
+  remaining.value = email.value.toLowerCase() === lastAddress
+    ? Math.max(0, Math.ceil((nextSend - Date.now()) / 1000))
+    : 0
+  if (!remaining.value) clearInterval(timer)
+}
+
+function startCooldown() {
+  lastAddress = email.value.toLowerCase()
+  nextSend = Date.now() + 60_000
+  resumeCooldown()
+}
+
+function resumeCooldown() {
+  clearInterval(timer)
+  updateCooldown()
+  if (remaining.value) timer = setInterval(updateCooldown, 1000)
+}
+
+onBeforeUnmount(() => clearInterval(timer))
+
+function changeMode(value: 'login' | 'register') {
+  mode.value = value
+  confirmedAddress.value = ''
+  needsVerification.value = false
+  personalDataConsentAccepted.value = false
+  showPassword.value = false
+  password.value = ''
+  info.value = error.value = errorHint.value = null
+  void nextTick(() => emailField.value?.focus())
+}
+
+function changeEmail() {
+  if (!needsVerification.value) return
+  needsVerification.value = false
+  info.value = error.value = errorHint.value = null
+}
+
 const resendBusy = ref(false)
 const personalDataConsentAccepted = ref(false)
 
@@ -56,7 +107,7 @@ function getAuthError(e: unknown) {
       return { message: 'Неверный email или пароль', hint: 'Проверь почту и пароль или восстанови доступ.' }
     }
     if (status === 403 && data?.error === 'email_not_verified') {
-      return { message: 'Подтвердите почту, чтобы войти.', hint: 'Можно отправить письмо повторно.' }
+      return { message: 'Подтверди почту, чтобы войти.', hint: 'Можно отправить письмо повторно.' }
     }
     if (status === 409 && data?.error === 'conflict') {
       return { message: 'Аккаунт с такой почтой уже существует.', hint: 'Переключись на вход и войди с этим email.' }
@@ -66,6 +117,8 @@ function getAuthError(e: unknown) {
 }
 
 async function submit() {
+  if (busy.value || resendBusy.value || confirmedAddress.value) return
+  email.value = email.value.trim()
   error.value = null
   errorHint.value = null
   info.value = null
@@ -81,9 +134,11 @@ async function submit() {
         return
       }
       await loadLegalDocuments()
+      preview.value = getGuestContinuation()
       const payload: RegisterPayload = {
         email: email.value,
         password: password.value,
+        ...(preview.value ? { guestReadingTicket: preview.value.ticket } : {}),
         offerAccepted: true,
         privacyAcknowledged: true,
         personalDataConsentAccepted: true,
@@ -100,8 +155,13 @@ async function submit() {
       }
       const result = await auth.register(payload)
       if (result.verificationRequired) {
-        info.value = `Мы отправили письмо на ${result.email}. Перейдите по ссылке, чтобы подтвердить почту.${continuesReading ? ' Затем бесплатно откроется полное толкование вашего расклада.' : ''}`
+        password.value = ''
+        showPassword.value = false
+        confirmedAddress.value = result.email
         needsVerification.value = true
+        startCooldown()
+        await nextTick()
+        title.value?.focus()
       } else {
         await auth.login(email.value, password.value)
         router.replace(destination())
@@ -113,6 +173,7 @@ async function submit() {
     errorHint.value = authError.hint
     if (axios.isAxiosError(e) && e.response?.status === 403 && e.response?.data?.error === 'email_not_verified') {
       needsVerification.value = true
+      resumeCooldown()
     }
   } finally {
     busy.value = false
@@ -120,13 +181,15 @@ async function submit() {
 }
 
 async function resendVerification() {
+  if (busy.value || resendBusy.value || !needsVerification.value || remaining.value) return
   error.value = null
   errorHint.value = null
   info.value = null
   resendBusy.value = true
   try {
     await auth.resendVerification(email.value)
-    info.value = 'Письмо отправлено повторно. Проверьте ящик.'
+    startCooldown()
+    info.value = 'Запрос отправлен. Проверь почту и папку «Спам».'
   } catch (e) {
     const authError = getAuthError(e)
     error.value = authError.message
@@ -138,160 +201,121 @@ async function resendVerification() {
 </script>
 
 <template>
-  <main class="auth-page min-h-screen flex items-center justify-center px-4 sm:px-6 py-10">
-    <section class="mystic-card p-6 sm:p-8 w-full max-w-md">
-      <div class="auth-kicker text-mystic-accent text-xs tracking-[0.4em] mb-2 text-center">✦ ВРАТА ✦</div>
-      <h1 class="font-display text-3xl gold-text text-center mb-6">
-        {{ mode === 'login' ? 'Войти' : 'Регистрация' }}
+  <main class="auth-page">
+    <section class="mystic-card auth-panel" aria-labelledby="auth-title">
+      <div class="eyebrow">
+        <MailCheck v-if="confirmedAddress" :size="19" aria-hidden="true" />
+        <Sparkles v-else :size="16" aria-hidden="true" />
+        {{ confirmedAddress ? 'Последний шаг' : continuesReading ? 'Продолжить расклад' : 'Личный кабинет' }}
+      </div>
+      <h1 id="auth-title" ref="title" tabindex="-1">
+        {{ confirmedAddress ? 'Проверь почту' : mode === 'login' ? 'Войти' : 'Регистрация' }}
       </h1>
 
-      <p v-if="continuesReading" class="text-center text-sm text-mystic-silver/70 mb-6" data-testid="auth-continue-reading">
-        Твой расклад уже открыт. {{ mode === 'register' ? 'Зарегистрируйся и подтверди почту' : 'Войди' }}, чтобы дочитать толкование бесплатно.
-      </p>
-
-      <form class="space-y-4" @submit.prevent="submit">
-        <input
-          v-model="email"
-          type="email"
-          placeholder="Электронная почта"
-          autocomplete="email"
-          aria-label="Электронная почта"
-          required
-          class="w-full bg-black/30 border border-mystic-accent/30 rounded-lg p-3 focus:outline-none focus:border-mystic-accent"
-        />
-        <input
-          v-model="password"
-          type="password"
-          placeholder="Пароль"
-          :autocomplete="mode === 'register' ? 'new-password' : 'current-password'"
-          aria-label="Пароль"
-          required
-          minlength="8"
-          class="w-full bg-black/30 border border-mystic-accent/30 rounded-lg p-3 focus:outline-none focus:border-mystic-accent"
-        />
-        <label v-if="mode === 'register'" class="registration-consent" data-testid="registration-consents">
-          <input v-model="personalDataConsentAccepted" type="checkbox" required data-testid="personal-data-consent-acceptance" />
-          <span>Даю <RouterLink to="/legal/personal-data-consent">согласие на обработку персональных данных</RouterLink>.</span>
-        </label>
-        <p v-if="mode === 'register'" class="registration-terms" data-testid="registration-terms">
-          Нажимая «Создать», принимаю <RouterLink to="/legal/offer">оферту</RouterLink>, подтверждаю ознакомление с
-          <RouterLink to="/legal/privacy">политикой конфиденциальности</RouterLink> и возраст 18+.
+      <template v-if="confirmedAddress">
+        <p class="sent" role="status">{{ confirmedAddress }}</p>
+        <p class="explanation">Подтверди почту по ссылке из письма.{{ continuesReading ? ' Затем бесплатно откроется полное толкование твоего расклада.' : ' Ссылка действует 24 часа.' }}</p>
+        <p v-if="continuesReading" class="explanation">
+          Можно открыть письмо на другом устройстве. Твои карты ждут до {{ previewUntil }}.
         </p>
-        <div v-if="error" class="auth-error">
-          <p>{{ error }}</p>
-          <p v-if="errorHint" class="auth-error-hint">{{ errorHint }}</p>
+        <p class="explanation">Письма нет? Проверь адрес и папку «Спам». <span>Если адрес уже подтверждён, просто войди.</span></p>
+      </template>
+
+      <form v-else :aria-busy="busy" @submit.prevent="submit">
+        <p v-if="continuesReading" class="explanation" data-testid="auth-continue-reading">
+          {{ mode === 'register'
+            ? 'Подтверди почту, чтобы дочитать толкование бесплатно. Расклад сохранится в новом аккаунте. Проверь адрес перед отправкой.'
+            : 'Войди, чтобы вернуться к своим картам и проверить доступ к полному толкованию.' }}
+        </p>
+        <div>
+          <label for="auth-email">Электронная почта</label>
+          <input id="auth-email" ref="emailField" v-model="email" type="email" autocomplete="email" maxlength="256"
+            autocapitalize="none" spellcheck="false" placeholder="name@example.com" required
+            :disabled="busy || resendBusy" @input="changeEmail" />
         </div>
-        <div v-if="info" class="text-sm text-mystic-accent">{{ info }}</div>
-        <button
-          v-if="needsVerification"
-          type="button"
-          class="w-full text-sm underline text-mystic-accent"
-          :disabled="resendBusy"
-          @click="resendVerification"
-        >
-          {{ resendBusy ? '...' : 'Отправить письмо повторно' }}
-        </button>
-        <button
-          type="submit"
-          class="glow-button w-full"
-          :disabled="busy || (mode === 'register' && !registrationReady)"
-        >
-          {{ busy ? '...' : mode === 'login' ? 'Войти' : 'Создать' }}
+        <div>
+          <div class="field-label">
+            <label for="auth-password">Пароль</label>
+            <span v-if="mode === 'register'" id="password-hint">От 8 символов</span>
+            <RouterLink v-else to="/forgot-password">Забыли пароль?</RouterLink>
+          </div>
+          <div class="password">
+            <input id="auth-password" v-model="password" :type="showPassword ? 'text' : 'password'"
+              :autocomplete="mode === 'register' ? 'new-password' : 'current-password'" required minlength="8" maxlength="128"
+              :aria-describedby="mode === 'register' ? 'password-hint' : undefined" :disabled="busy || resendBusy" />
+            <button type="button" :aria-label="showPassword ? 'Скрыть пароль' : 'Показать пароль'" @click="showPassword = !showPassword">
+              <component :is="showPassword ? EyeOff : Eye" :size="19" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <template v-if="mode === 'register'">
+          <label class="registration-consent" data-testid="registration-consents">
+            <input v-model="personalDataConsentAccepted" type="checkbox" required :disabled="busy" data-testid="personal-data-consent-acceptance" />
+            <span>Даю <RouterLink to="/legal/personal-data-consent" target="_blank" rel="noopener">согласие на обработку персональных данных</RouterLink>.</span>
+          </label>
+          <p class="registration-terms" data-testid="registration-terms">
+            Нажимая «Создать», принимаю <RouterLink to="/legal/offer" target="_blank" rel="noopener">оферту</RouterLink>, подтверждаю ознакомление с
+            <RouterLink to="/legal/privacy" target="_blank" rel="noopener">политикой конфиденциальности</RouterLink> и возраст 18+.
+          </p>
+        </template>
+        <button type="submit" class="primary-action" :disabled="busy || resendBusy || (mode === 'register' && !registrationReady)">
+          {{ busy ? 'Подожди…' : mode === 'login' ? 'Войти' : 'Создать' }}
         </button>
       </form>
 
+      <div v-if="error" class="auth-error" role="alert">
+        <p>{{ error }}</p>
+        <p v-if="errorHint">{{ errorHint }}</p>
+      </div>
+      <p v-if="info" role="status" class="info">{{ info }}</p>
+      <button v-if="needsVerification" type="button" class="glow-button w-full"
+        :disabled="resendBusy || busy || remaining > 0" @click="resendVerification">
+        {{ resendBusy ? 'Отправляем…' : remaining ? 'Повторить отправку через ' + remaining + ' с' : 'Отправить письмо повторно' }}
+      </button>
       <div class="auth-secondary-actions">
-        <div>
-          <button class="auth-secondary-action" @click="mode = mode === 'login' ? 'register' : 'login'; info = null; error = null; errorHint = null; needsVerification = false">
-            {{ mode === 'login' ? 'Создать аккаунт' : 'У меня уже есть аккаунт' }}
-          </button>
-        </div>
-        <div v-if="mode === 'login'">
-          <router-link to="/forgot-password" class="auth-secondary-action">
-            Забыли пароль?
-          </router-link>
-        </div>
+        <button v-if="confirmedAddress" type="button" class="auth-secondary-action" :disabled="resendBusy" @click="changeMode('register')">
+          Изменить почту
+        </button>
+        <button type="button" class="auth-secondary-action" :disabled="busy || resendBusy"
+          @click="changeMode(mode === 'login' ? 'register' : 'login')">
+          {{ mode === 'login' ? 'Создать аккаунт' : confirmedAddress ? 'Войти' : 'У меня уже есть аккаунт' }}
+        </button>
       </div>
     </section>
   </main>
 </template>
 
 <style scoped>
-.auth-error {
-  border: 1px solid rgba(248, 113, 113, 0.35);
-  border-radius: 0.75rem;
-  background: rgba(127, 29, 29, 0.16);
-  padding: 0.75rem 0.85rem;
-  color: #fca5a5;
-  font-size: 0.875rem;
-  line-height: 1.45;
+.auth-page { display: grid; place-items: center; padding: clamp(1.25rem, 6vh, 4rem) 1rem; }
+.auth-panel { width: min(100%, 28rem); padding: clamp(1.15rem, 5vw, 2rem); overflow-wrap: anywhere; }
+.eyebrow { justify-content: center; }
+h1 { margin: .5rem 0 1.3rem; text-align: center; font-size: clamp(2rem, 6vw, 2.45rem); line-height: 1.15; outline: 0; }
+.sent, .explanation { margin-bottom: 1rem; text-align: center; }
+.explanation, .info { color: var(--subtle); font-size: .91rem; line-height: 1.55; }
+form { display: grid; gap: 1rem; }
+form .explanation { margin: -.25rem 0 .25rem; }
+label, .field-label { font-size: .9rem; }
+.field-label, .auth-secondary-actions { display: flex; align-items: center; gap: .75rem; justify-content: space-between; }
+.field-label span, .field-label a { font-size: .8rem; color: var(--subtle); }
+input:not([type=checkbox]) {
+  width: 100%; background: #100d1c9c; border: 1px solid #bba8da61; border-radius: .7rem;
+  font-size: 1rem; color: var(--ink); margin-top: .4rem; padding: .7rem .85rem;
 }
-.auth-error-hint {
-  margin-top: 0.35rem;
-  color: rgba(224, 212, 186, 0.72);
-  font-size: 0.78rem;
-}
-.auth-secondary-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.35rem;
-  margin-top: 1.25rem;
-  text-align: center;
-  font-size: 0.78rem;
-  color: rgba(224, 212, 186, 0.72);
-}
-.auth-secondary-action {
-  display: inline-flex;
-  min-height: 2.75rem;
-  align-items: center;
-  justify-content: center;
-  min-width: 11rem;
-  padding: 0 0.9rem;
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 0.18em;
-  touch-action: manipulation;
-  transition: color 0.2s ease;
-}
-.auth-secondary-action:hover {
-  color: #f5c26b;
-}
-.registration-consent {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.65rem;
-  color: rgba(224, 212, 186, 0.88);
-  font-size: 0.8rem;
-  line-height: 1.55;
-  cursor: pointer;
-}
-.registration-consent input {
-  flex: 0 0 auto;
-  width: 1rem;
-  height: 1rem;
-  margin-top: 0.2rem;
-  accent-color: #f5c26b;
-}
-.registration-terms {
-  color: rgba(224, 212, 186, 0.65);
-  font-size: 0.73rem;
-  line-height: 1.6;
-}
-.registration-consent a,
-.registration-terms a {
-  color: #f5c26b;
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
-}
-
-@media (max-width: 640px) {
-  .auth-page {
-    align-items: flex-start;
-    padding-top: 2.5rem;
-  }
-  .auth-kicker {
-    letter-spacing: 0.14em;
-  }
+.password { position: relative; }
+.password input:not([type=checkbox]) { padding-right: 3rem; }
+.password button { display: grid; place-items: center; position: absolute; right: 0; top: .4rem; bottom: 0; width: 3rem; color: var(--subtle); }
+.registration-consent { display: flex; gap: .65rem; font-size: .85rem; cursor: pointer; }
+.registration-consent input { flex: 0 0 auto; width: 1.15rem; height: 1.15rem; margin-top: .12rem; accent-color: var(--gold); }
+.registration-terms { color: var(--subtle); font-size: .79rem; line-height: 1.55; }
+a, .auth-secondary-action { color: var(--gold); text-decoration: underline; text-underline-offset: .2em; }
+.auth-secondary-actions { justify-content: center; flex-wrap: wrap; margin-top: .7rem; }
+.auth-secondary-action { font-size: .9rem; min-height: 44px; padding: 0 .35rem; }
+.auth-error, .info { margin: .9rem 0; font-size: .86rem; }
+.auth-error { border: 1px solid #f8717159; border-radius: .75rem; background: #7f1d1d29; padding: .75rem .85rem; color: #ffbeb9; }
+.auth-error p + p { margin-top: .35rem; color: var(--ink); }
+@media (max-width: 400px) {
+  .auth-page { padding: .9rem .75rem; }
+  form { gap: .8rem; }
+  h1 { margin-bottom: 1rem; }
 }
 </style>

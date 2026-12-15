@@ -16,6 +16,7 @@ export interface ReadingStreamHandlers {
 }
 
 export interface ReadingApiError extends Error {
+  status?: number
   code?: string
   suggestedQuestion?: string | null
 }
@@ -150,6 +151,7 @@ export const readingApi = {
         }
       }
       const error = new Error(message) as ReadingApiError
+      error.status = response.status
       error.code = code
       error.suggestedQuestion = suggestedQuestion
       handlers.onError?.(error)
@@ -231,6 +233,10 @@ export const readingApi = {
     return data
   },
 
+  async searchHistory(query: string, page = 1, pageSize = 20): Promise<ReadingHistoryPage> {
+    const { data } = await httpClient.post<ReadingHistoryPage>('/api/readings/history/search', { query, page, pageSize })
+    return data
+  },
   async historySummary(page = 1, pageSize = 20): Promise<ReadingHistoryPage> {
     const { data } = await httpClient.get<ReadingHistoryPage>('/api/readings/history/summary', { params: { page, pageSize } })
     return data

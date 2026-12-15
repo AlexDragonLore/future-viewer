@@ -98,7 +98,7 @@ test('a new free account defaults to three cards and still needs paid access for
 
 test('mobile exhausted daily quota shows only its payment banner', async ({ page }, testInfo) => {
   const mutations = await openHome(page, { authenticated: true, exhausted: true })
-  await expectSinglePaymentAction(page, 'Расклады без ограничений')
+  await expectSinglePaymentAction(page, 'Все расклады на выбранный срок')
   await page.locator('.subscription-banner').scrollIntoViewIfNeeded()
   await page.screenshot({ path: testInfo.outputPath('exhausted-quota-mobile.png') })
   expect(mutations).toEqual([])
@@ -120,7 +120,7 @@ test('guest still sees the compact paid option under the free card button', asyn
   await expect(page.getByRole('button', { name: 'Открыть 3 карты бесплатно', exact: true })).toBeDisabled()
   await page.getByRole('textbox', { name: 'Твой вопрос', exact: true }).fill('Какой следующий шаг мне подходит?')
   await expect(page.getByRole('button', { name: 'Открыть 3 карты бесплатно', exact: true })).toBeEnabled()
-  await expect(page.getByTestId('guest-paid-offer')).toContainText('Все 3 расклада безлимитно')
+  await expect(page.getByTestId('guest-paid-offer')).toContainText('Все 3 формата')
   await expect(page.getByTestId('guest-paid-offer')).toContainText(/99\s*₽/)
   await expect(page.getByTestId('guest-paid-offer')).toContainText('7 дней')
   await expect(page.getByTestId('guest-paid-offer')).toContainText(/299\s*₽/)

@@ -58,50 +58,56 @@ test('restored complete results render the final paragraph immediately', async (
   expect(calls.unexpected).toEqual([])
 })
 
-test('live text is progressive, final text flushes immediately, and user scrolling is respected', async ({ page }, testInfo) => {
-  const calls = await fixture(page)
-  await page.goto('/')
-  await acceptNecessary(page)
-  // Drive the same public store state delivered by SSE; this does not invoke generation APIs.
-  await page.evaluate(async value => {
-    const { useReadingStore } = await import(new URL('/src/stores/useReadingStore.ts', location.href).href)
-    const { router } = await import(new URL('/src/router/index.ts', location.href).href)
-    const store = useReadingStore()
-    store.current = { ...value, interpretation: null }
-    store.cardsReady = true
-    store.loading = true
-    store.streamingDone = false
-    await router.push('/result')
-  }, reading)
-  await expect(page.locator('.caret')).toBeVisible()
-  expect(await page.locator('.caret').evaluate(element => getComputedStyle(element).animationName)).toBe('none')
-  await page.evaluate(async () => {
-    const { useReadingStore } = await import(new URL('/src/stores/useReadingStore.ts', location.href).href)
-    useReadingStore().streamingText = '## Первый фрагмент\n\n' + 'Размышление о следующем шаге.\n\n'.repeat(80)
+for (const motion of ['reduce', 'no-preference'] as const) {
+  test('live text is progressive and respects scrolling with motion set to ' + motion, async ({ page, browserName, isMobile }, testInfo) => {
+    const calls = await fixture(page)
+    await page.emulateMedia({ reducedMotion: motion })
+    await page.goto('/')
+    await acceptNecessary(page)
+    // Drive the same public store state delivered by SSE; this does not invoke generation APIs.
+    await page.evaluate(async value => {
+      const { useReadingStore } = await import(new URL('/src/stores/useReadingStore.ts', location.href).href)
+      const { router } = await import(new URL('/src/router/index.ts', location.href).href)
+      const store = useReadingStore()
+      store.current = { ...value, interpretation: null }
+      store.cardsReady = true
+      store.loading = true
+      store.streamingDone = false
+      await router.push('/result')
+    }, reading)
+    await expect(page.locator('.caret')).toBeVisible()
+    expect(await page.locator('.caret').evaluate(element => getComputedStyle(element).animationName)).toBe('none')
+    await page.evaluate(async () => {
+      const { useReadingStore } = await import(new URL('/src/stores/useReadingStore.ts', location.href).href)
+      useReadingStore().streamingText = '## Первый фрагмент\n\n' + 'Размышление о следующем шаге.\n\n'.repeat(80)
+    })
+    await expect(page.locator('.prose-mystic')).toContainText('Первый фрагмент', { timeout: 500 })
+    if (motion === 'no-preference') {
+      await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(500)
+      if (browserName === 'webkit' && isMobile) await page.keyboard.press('Home')
+      else await page.mouse.wheel(0, -10000)
+    }
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeLessThan(100)
+    await page.evaluate(async () => {
+      const { useReadingStore } = await import(new URL('/src/stores/useReadingStore.ts', location.href).href)
+      useReadingStore().streamingText += 'НОВЫЙ ФРАГМЕНТ\n\n' + 'Ещё один абзац.\n\n'.repeat(30)
+    })
+    await expect(page.locator('.prose-mystic')).toContainText('НОВЫЙ ФРАГМЕНТ', { timeout: 500 })
+    expect(await page.evaluate(() => scrollY)).toBeLessThan(100)
+    await page.evaluate(async () => {
+      const { useReadingStore } = await import(new URL('/src/stores/useReadingStore.ts', location.href).href)
+      const store = useReadingStore()
+      store.streamingText += 'ФИНАЛ ПОТОКА'
+      store.streamingDone = true
+      store.loading = false
+    })
+    await expect(page.locator('.prose-mystic')).toContainText('ФИНАЛ ПОТОКА', { timeout: 300 })
+    await expect(page.locator('.caret')).toHaveCount(0)
+    expect(await page.evaluate(() => scrollY)).toBeLessThan(100)
+    await page.screenshot({ path: testInfo.outputPath('stream-final-user-position.png') })
+    expect(calls.unexpected).toEqual([])
   })
-  await expect(page.locator('.prose-mystic')).toContainText('Первый фрагмент', { timeout: 500 })
-  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(500)
-  await page.mouse.wheel(0, -10000)
-  await expect.poll(() => page.evaluate(() => scrollY)).toBeLessThan(100)
-  await page.evaluate(async () => {
-    const { useReadingStore } = await import(new URL('/src/stores/useReadingStore.ts', location.href).href)
-    useReadingStore().streamingText += 'НОВЫЙ ФРАГМЕНТ\n\n' + 'Ещё один абзац.\n\n'.repeat(30)
-  })
-  await expect(page.locator('.prose-mystic')).toContainText('НОВЫЙ ФРАГМЕНТ', { timeout: 500 })
-  expect(await page.evaluate(() => scrollY)).toBeLessThan(100)
-  await page.evaluate(async () => {
-    const { useReadingStore } = await import(new URL('/src/stores/useReadingStore.ts', location.href).href)
-    const store = useReadingStore()
-    store.streamingText += 'ФИНАЛ ПОТОКА'
-    store.streamingDone = true
-    store.loading = false
-  })
-  await expect(page.locator('.prose-mystic')).toContainText('ФИНАЛ ПОТОКА', { timeout: 300 })
-  await expect(page.locator('.caret')).toHaveCount(0)
-  expect(await page.evaluate(() => scrollY)).toBeLessThan(100)
-  await page.screenshot({ path: testInfo.outputPath('stream-final-user-position.png') })
-  expect(calls.unexpected).toEqual([])
-})
+}
 
 test('header and home share status loading, then payment explicitly refreshes it', async ({ page }) => {
   const calls = await fixture(page)

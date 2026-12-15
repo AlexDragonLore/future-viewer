@@ -20,11 +20,11 @@ public sealed partial class AiPrivacyGateway : IAiPrivacyGateway
     public const int MaxDerivedTextLength = 12_000;
 
     public const string SensitiveDataMessage =
-        "Вопрос содержит сведения, которые могут относиться к персональным или чувствительным данным. " +
-        "Уберите имена, контакты, диагнозы, адреса и сведения, позволяющие определить конкретного человека.";
+        "Часть вопроса может относиться к персональным или чувствительным данным. " +
+        "Попробуй описать ситуацию в общих чертах.";
 
     private const string GeneralSafetyMessage =
-        "Сформулируйте вопрос без имён, контактов и сведений о других людях — как размышление о собственных чувствах, вариантах и безопасных следующих шагах.";
+        "Попробуй спросить о своих чувствах, вариантах выбора или следующем шаге.";
 
     private readonly ILogger<AiPrivacyGateway> _logger;
 
@@ -44,14 +44,14 @@ public sealed partial class AiPrivacyGateway : IAiPrivacyGateway
         };
 
         if (normalized.Length == 0)
-            return Block(requestId, operation, "empty", "Введите вопрос без персональных данных.");
+            return Block(requestId, operation, "empty", "Напиши, что тебе сейчас важно понять.");
 
         if (normalized.Length > maxLength)
             return Block(
                 requestId,
                 operation,
                 "text_too_long",
-                $"Сократите текст до {maxLength} символов и удалите из него персональные данные.");
+                $"Сократи текст до {maxLength} символов.");
 
         // High-stakes routes are handled locally. The original text is never sent to AI.
         if (SelfHarmRegex().IsMatch(normalized))

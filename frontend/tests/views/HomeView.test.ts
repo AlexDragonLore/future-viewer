@@ -25,6 +25,7 @@ vi.mock('@/api/subscriptionApi', () => ({
 import HomeView from '@/views/HomeView.vue'
 import { useReadingStore } from '@/stores/useReadingStore'
 import { usePublicConfigStore } from '@/stores/usePublicConfigStore'
+import { useAuthStore } from '@/stores/useAuthStore'
 
 async function mountHome(setup?: () => void) {
   setActivePinia(createPinia())
@@ -211,6 +212,44 @@ describe('HomeView privacy and question safety', () => {
     expect(validateQuestionMock).not.toHaveBeenCalled()
   })
 
+  it('resumes the guest ticket even when the previous signed-in result is still in memory', async () => {
+    authenticate()
+    localStorage.setItem('fv_guest_reading_v1', JSON.stringify({
+      ticket: 'original-guest-ticket', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    }))
+    const { wrapper, router, store } = await mountHome()
+    store.current = { id: 'later-result', isPreview: false } as NonNullable<typeof store.current>
+    await wrapper.get('button.pending-link').trigger('click')
+    await flushPromises()
+    expect(store.current).toBeNull()
+    expect(router.currentRoute.value.name).toBe('result')
+    expect(store.pending).toBeNull()
+  })
+
+  it('keeps the form and can retry a status failure without offering a purchase', async () => {
+    authenticate()
+    statusMock.mockRejectedValueOnce(new Error('offline'))
+    const { wrapper } = await mountHome(enablePayments)
+    await wrapper.get('textarea').setValue('Как подготовиться к переезду?')
+    expect(wrapper.find('.subscription-banner').exists()).toBe(false)
+    await wrapper.get('[role=alert] button').trigger('click')
+    await flushPromises()
+    expect(useAuthStore().subscription).not.toBeNull()
+    expect(wrapper.get('textarea').element.value).toBe('Как подготовиться к переезду?')
+    expect(wrapper.get('.primary-action').attributes('disabled')).toBeUndefined()
+    expect(validateQuestionMock).not.toHaveBeenCalled()
+  })
+
+  it('only carries allowed drafts in memory when the user checks the FAQ', async () => {
+    const { wrapper, router, store } = await mountHome()
+    const text = 'Какой шаг сделать сегодня?'
+    await wrapper.get('textarea').setValue(text)
+    await router.push('/faq')
+    wrapper.unmount()
+    expect(store.pending).toMatchObject({ question: text, validated: false, questionWarningAcknowledged: false })
+    expect(JSON.stringify([localStorage, sessionStorage])).not.toContain(text)
+  })
+
   it('requires a new question when the guest continuation expires while home is open', async () => {
     const expiresAt = Date.now() + 60_000
     localStorage.setItem('fv_guest_reading_v1', JSON.stringify({
@@ -251,6 +290,39 @@ describe('HomeView privacy and question safety', () => {
     expect(validateQuestionMock.mock.calls[0][0]).toBe(SpreadType.ThreeCard)
     expect(store.pending?.spreadType).toBe(SpreadType.ThreeCard)
     expect(router.currentRoute.value.name).toBe('reading')
+  })
+
+  it.each([true, false])('keeps copying before checkout voluntary, clipboard enabled=%s', async supported => {
+    authenticate()
+    const write = vi.spyOn(navigator.clipboard, 'writeText')
+    if (supported) write.mockResolvedValue(undefined)
+    else write.mockRejectedValue(new Error('Clipboard unavailable'))
+    try {
+      const { wrapper, store } = await mountHome(enablePayments)
+      const text = 'Как обсудить новый проект с командой?'
+      await wrapper.findAll('.spread-option')[2].trigger('click')
+      expect(wrapper.find('[data-testid="copy-question"]').exists()).toBe(false)
+      const input = wrapper.get('textarea')
+      await input.setValue(text)
+      expect(write).not.toHaveBeenCalled()
+      await wrapper.get('[data-testid="copy-question"]').trigger('click')
+      await flushPromises()
+      expect(write).toHaveBeenCalledExactlyOnceWith(text)
+      expect(store.pending).toBeNull()
+      expect(validateQuestionMock).not.toHaveBeenCalled()
+      expect(JSON.stringify([localStorage, sessionStorage])).not.toContain(text)
+      if (supported) expect(wrapper.text()).toContain('Вопрос скопирован')
+      else {
+        expect(input.element.selectionStart).toBe(0)
+        expect(input.element.selectionEnd).toBe(text.length)
+        expect(wrapper.text()).toContain('Скопируй выделенный текст')
+      }
+      await input.setValue('Другой вопрос')
+      expect(wrapper.text()).not.toContain('Вопрос скопирован')
+      expect(wrapper.text()).not.toContain('Скопируй выделенный текст')
+    } finally {
+      write.mockRestore()
+    }
   })
 
   it('still requires paid access for ten cards before the introductory reading', async () => {
@@ -316,7 +388,7 @@ describe('HomeView privacy and question safety', () => {
     const offer = wrapper.get('[data-testid="guest-paid-offer"]')
     expect(offer.text()).toContain('640')
     expect(offer.text()).toContain('45 дней')
-    expect(offer.text()).toContain('Все 3 расклада безлимитно')
+    expect(offer.text()).toContain('Все 3 формата')
     expect(offer.text()).toContain('Без автосписаний')
     expect(wrapper.find('[data-testid="payment-offer-acceptance"]').exists()).toBe(false)
     expect(offer.element.previousElementSibling?.textContent).toContain('Открыть 3 карты бесплатно')
@@ -384,6 +456,49 @@ describe('HomeView privacy and question safety', () => {
     expect(wrapper.find('[data-testid="continue-with-warning"]').exists()).toBe(false)
   })
 
+  it('lets Pro continue a soft suggestion once and never carries an acknowledgement across edits', async () => {
+    authenticate()
+    statusMock.mockResolvedValue({ isActive: true, canCreateFreeReading: true })
+    validateQuestionMock.mockResolvedValue({
+      status: 'needs_rewrite', canContinue: true, requiresSubscription: false,
+      suggestedQuestion: 'На что мне обратить внимание?', reason: 'Лучше уточнить',
+    })
+    const { wrapper, store } = await mountHome()
+    await selectSingleCardAndType(wrapper, 'Что будет?')
+    await wrapper.get('button.glow-button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="continue-with-warning"]').text()).toBe('Продолжить с Pro')
+    expect(store.pending).toBeNull()
+    await wrapper.get('textarea').setValue('Любовь')
+    expect(wrapper.find('[data-testid="continue-with-warning"]').exists()).toBe(false)
+    await wrapper.get('button.glow-button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="continue-with-warning"]').trigger('click')
+    await flushPromises()
+    expect(store.pending).toMatchObject({ question: 'Любовь', validated: true, questionWarningAcknowledged: true })
+    expect(validateQuestionMock).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['Как поговорить с Иваном Петровым?', 'Как поговорить с этим человеком?'],
+    ['Как поговорить с +7 999 123-45-67?', 'Как поговорить с этим человеком?'],
+    ['Как поговорить с @example_user?', 'Как поговорить с этим человеком?'],
+    ['Чего ждать от test@example.org?', 'Чего ждать от этого человека?'],
+    ['Что чувствует мой партнёр?', 'Что чувствует партнёр?'],
+  ])('prepares a Pro question locally before sending it: %s', async (text, prepared) => {
+    authenticate()
+    statusMock.mockResolvedValue({ isActive: true, canCreateFreeReading: true })
+    const { wrapper, store } = await mountHome()
+    await selectSingleCardAndType(wrapper, text)
+    expect(wrapper.get('.pro-preview').text()).toContain(prepared)
+    expect(wrapper.get('textarea').element.value).toBe(text)
+    await wrapper.get('button.glow-button').trigger('click')
+    await flushPromises()
+    expect(validateQuestionMock).toHaveBeenCalledWith(SpreadType.SingleCard, prepared, expect.anything())
+    expect(store.pending?.question).toBe(prepared)
+    expect(JSON.stringify([localStorage, sessionStorage])).not.toContain(text)
+  })
+
   it('restores a draft question without reintroducing a legacy history choice', async () => {
     authenticate()
     const question = 'Какой аспект задачи рассмотреть?'
@@ -434,7 +549,7 @@ describe('HomeView privacy and question safety', () => {
     expect(wrapper.get('button.glow-button').attributes('disabled')).toBeUndefined()
   })
 
-  it('offers only payment when the free daily quota is exhausted', async () => {
+  it('shows the next free time and paid choice when the daily quota is exhausted', async () => {
     authenticate()
     statusMock.mockResolvedValue({
       status: SubscriptionStatusValue.None, expiresAt: null, isActive: false,
@@ -446,7 +561,7 @@ describe('HomeView privacy and question safety', () => {
     expect(wrapper.find('.payment-info').exists()).toBe(false)
     expect(wrapper.findAll('button').some(button => button.text() === 'Начать расклад')).toBe(false)
     expect(wrapper.findAll('.subscription-banner')).toHaveLength(1)
-    expect(wrapper.get('.subscription-banner').text()).toContain('Расклады без ограничений')
+    expect(wrapper.get('.subscription-banner').text()).toContain('Все расклады на выбранный срок')
     expect(validateQuestionMock).not.toHaveBeenCalled()
     expect(store.pending).toBeNull()
   })

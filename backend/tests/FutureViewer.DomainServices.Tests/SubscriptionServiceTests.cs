@@ -26,6 +26,8 @@ public sealed class SubscriptionServiceTests
             .ReturnsAsync(count);
         readings.Setup(r => r.CountByUserAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(total ?? count);
+        readings.Setup(r => r.GetDistinctReadingDatesAsync(It.IsAny<Guid>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<DateTime>());
         return readings;
     }
 

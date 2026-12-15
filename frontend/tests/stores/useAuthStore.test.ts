@@ -42,7 +42,9 @@ vi.mock('@/api/subscriptionApi', () => ({
 }))
 
 import { useAuthStore } from '@/stores/useAuthStore'
+import { authApi } from '@/api/authApi'
 import { subscriptionApi } from '@/api/subscriptionApi'
+import { clearGuestContinuation, getGuestContinuation, saveGuestContinuation } from '@/utils/guestReading'
 
 describe('useAuthStore', () => {
   beforeEach(() => {
@@ -119,6 +121,38 @@ describe('useAuthStore', () => {
     await auth.verifyEmail('some-token')
     expect(auth.isAuthenticated).toBe(true)
     expect(localStorage.getItem('fv_token')).toBe('jwt-new')
+  })
+
+  it.each(['logout', 'switch'] as const)('clears a recovered preview on account %s', async action => {
+    const expiresAt = new Date(Date.now() + 60_000).toISOString()
+    vi.mocked(authApi.verifyEmail).mockResolvedValueOnce({
+      accessToken: 'jwt-new', userId: 'u2', email: 'new@example.com', isAdmin: false, expiresAt,
+      guestReading: { ticket: 'recovered-guest-ticket', expiresAt },
+    })
+    const auth = useAuthStore()
+    await auth.verifyEmail('token')
+    expect(getGuestContinuation()).toEqual({ ticket: 'recovered-guest-ticket', expiresAt, ownerUserId: 'u2' })
+    if (action === 'logout') auth.logout()
+    else await auth.login('different@example.com', 'password123')
+    expect(localStorage.getItem('fv_guest_reading_v1')).toBeNull()
+    expect(getGuestContinuation()).toBeNull()
+  })
+
+  it('does not expose a recovered preview when browser storage fails and the owner cannot be verified', () => {
+    const expiresAt = new Date(Date.now() + 60_000).toISOString()
+    const deny = () => { throw new Error('Storage unavailable') }
+    const write = vi.spyOn(localStorage, 'setItem').mockImplementation(deny)
+    const read = vi.spyOn(localStorage, 'getItem').mockImplementation(deny)
+    try {
+      saveGuestContinuation({ ticket: 'only-for-u2', expiresAt, ownerUserId: 'u2' })
+      expect(getGuestContinuation()).toBeNull()
+      saveGuestContinuation({ ticket: 'anonymous', expiresAt })
+      expect(getGuestContinuation()?.ticket).toBe('anonymous')
+    } finally {
+      read.mockRestore()
+      write.mockRestore()
+      clearGuestContinuation()
+    }
   })
 
   it('publishes the owner identity before the token triggers other tabs to reload', async () => {

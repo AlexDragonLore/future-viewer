@@ -41,7 +41,7 @@ export function dealCards(targets: DealTarget[], onComplete?: () => void): gsap.
             y: midY,
             scale: 1.04,
             rotation: direction * 5,
-            duration: 0.55,
+            duration: 0.36,
             ease: 'sine.out',
           },
           {
@@ -49,13 +49,13 @@ export function dealCards(targets: DealTarget[], onComplete?: () => void): gsap.
             y: t.to.y,
             scale: 1,
             rotation: 0,
-            duration: 0.62,
+            duration: 0.42,
             ease: 'sine.inOut',
           },
         ],
         opacity: 1,
       },
-      i * 0.24,
+      i * 0.135,
     )
   })
 
@@ -79,8 +79,8 @@ export function shuffleDeck(el: HTMLElement, onComplete?: () => void): gsap.core
     },
     defaults: { force3D: true, overwrite: 'auto' },
   })
-  tl.to(el, { rotate: 360, duration: 1.55, ease: 'sine.inOut' })
-    .to(el, { y: -12, duration: 0.78, yoyo: true, repeat: 1, ease: 'sine.inOut' }, 0)
-    .to(el, { scale: 1.045, duration: 0.78, yoyo: true, repeat: 1, ease: 'sine.inOut' }, 0)
+  tl.to(el, { rotate: 360, duration: 1.05, ease: 'sine.inOut' })
+    .to(el, { y: -12, duration: 0.53, yoyo: true, repeat: 1, ease: 'sine.inOut' }, 0)
+    .to(el, { scale: 1.045, duration: 0.53, yoyo: true, repeat: 1, ease: 'sine.inOut' }, 0)
   return tl
 }

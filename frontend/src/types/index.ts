@@ -46,6 +46,7 @@ export interface AuthResponse {
   userId: string
   email: string
   isAdmin: boolean
+  guestReading?: { ticket: string; expiresAt: string }
 }
 
 export interface RegisterResponse {
@@ -71,6 +72,7 @@ export interface RegistrationOptionalConsents {
 export interface RegisterPayload {
   email: string
   password: string
+  guestReadingTicket?: string
   offerAccepted: true
   privacyAcknowledged: true
   personalDataConsentAccepted: true
@@ -129,6 +131,8 @@ export interface SubscriptionStatus {
   freeReadingsDailyLimit: number
   canCreateFreeReading: boolean
   canCreateIntroReading: boolean
+  dailyResetAt?: string
+  recentReadingDays?: string[]
 }
 
 export interface CardGlossary {

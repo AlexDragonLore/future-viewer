@@ -1,16 +1,18 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createRouter, createMemoryHistory, type Router } from 'vue-router'
 import type { RegisterPayload } from '@/types'
 
 const loginMock = vi.fn()
+const resendMock = vi.fn()
 const registerMock = vi.fn()
 const statusMock = vi.fn()
 
 vi.mock('@/api/authApi', () => ({
   authApi: {
     login: (...args: [string, string]) => loginMock(...args),
+    resendVerification: (email: string) => resendMock(email),
     register: (payload: RegisterPayload) => registerMock(payload),
   },
 }))
@@ -60,12 +62,16 @@ async function prepareRegistration(wrapper: ReturnType<typeof mount>) {
   await wrapper.find('[data-testid="personal-data-consent-acceptance"]').setValue(true)
 }
 
+enableAutoUnmount(afterEach)
+afterEach(() => vi.useRealTimers())
+
 describe('AuthView', () => {
   beforeEach(() => {
     localStorage.clear()
     clearGuestContinuation()
     clearUnlockedGuestReading()
     loginMock.mockReset()
+    resendMock.mockReset().mockResolvedValue(undefined)
     registerMock.mockReset()
     statusMock.mockReset()
     statusMock.mockResolvedValue({
@@ -84,6 +90,7 @@ describe('AuthView', () => {
   })
 
   it('opens registration directly from the preview and keeps the continuation through verification', async () => {
+    vi.useFakeTimers()
     saveGuestContinuation({ ticket: 'encrypted', expiresAt: new Date(Date.now() + 86_400_000).toISOString() })
     registerMock.mockResolvedValue({ verificationRequired: true, email: 'guest@example.com', userId: 'u' })
     const { wrapper, router } = await mountAuth('/auth?mode=register&redirect=/result')
@@ -93,10 +100,37 @@ describe('AuthView', () => {
     await wrapper.get('[data-testid="personal-data-consent-acceptance"]').setValue(true)
     await wrapper.find('form').trigger('submit.prevent')
     await flushPromises()
-    expect(registerMock).toHaveBeenCalled()
-    expect(wrapper.text()).toContain('Затем бесплатно откроется полное толкование вашего расклада')
+    expect(registerMock).toHaveBeenCalledWith(expect.objectContaining({ guestReadingTicket: 'encrypted' }))
+    expect(wrapper.text()).toContain('Затем бесплатно откроется полное толкование твоего расклада')
     expect(getGuestContinuation()?.ticket).toBe('encrypted')
     expect(router.currentRoute.value.path).toBe('/auth')
+    expect(wrapper.find('form').exists()).toBe(false)
+    const resend = wrapper.get('button.glow-button')
+    expect(resend.attributes('disabled')).toBeDefined()
+    await vi.advanceTimersByTimeAsync(59_000)
+    expect(resend.text()).toContain('через 1 с')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(resend.attributes('disabled')).toBeUndefined()
+    await resend.trigger('click')
+    await flushPromises()
+    expect(resendMock).toHaveBeenCalledWith('guest@example.com')
+    expect(resend.attributes('disabled')).toBeDefined()
+    expect(resendMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('only offers to resend a verification link to the address whose login was rejected', async () => {
+    loginMock.mockRejectedValue({ isAxiosError: true, response: { status: 403, data: { error: 'email_not_verified' } } })
+    const { wrapper } = await mountAuth()
+    await wrapper.get('input[type=email]').setValue('first@example.com')
+    await wrapper.get('input[type=password]').setValue('password123')
+    await wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+    await wrapper.get('button.glow-button').trigger('click')
+    await flushPromises()
+    expect(resendMock).toHaveBeenCalledWith('first@example.com')
+    await wrapper.get('input[type=email]').setValue('second@example.com')
+    expect(wrapper.find('button.glow-button').exists()).toBe(false)
+    expect(resendMock).toHaveBeenCalledTimes(1)
   })
 
   it.each(['ticket', 'unlocked'])('returns an already authenticated registration tab to its %s result', async (source) => {

@@ -1,17 +1,43 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { nextTick, reactive, ref, watch } from 'vue'
+import { X } from 'lucide-vue-next'
 import { COOKIE_POLICY_VERSION, useCookiePreferences } from '@/composables/useCookiePreferences'
 
 const cookiePreferences = useCookiePreferences()
 const draft = reactive({ preferences: false, analytics: false, marketing: false })
 const detailsOpen = ref(false)
+const closeButton = ref<HTMLButtonElement>()
+const toggleButton = ref<HTMLButtonElement>()
+let previousFocus: HTMLElement | null = null
+
+function close() {
+  if (cookiePreferences.hasChoice.value) cookiePreferences.closeCookieSettings()
+  else {
+    detailsOpen.value = false
+    nextTick(() => toggleButton.value?.focus())
+  }
+}
+
+function toggleDetails() {
+  detailsOpen.value = !detailsOpen.value
+  if (detailsOpen.value) nextTick(() => closeButton.value?.focus())
+}
 
 watch(
   () => cookiePreferences.settingsOpen.value,
   (open) => {
-    if (!open) return
+    if (!open) {
+      const origin = previousFocus
+      previousFocus = null
+      if (origin) nextTick(() => origin.focus())
+      return
+    }
     const current = cookiePreferences.preferences.value
     detailsOpen.value = current !== null
+    if (current) {
+      previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      nextTick(() => closeButton.value?.focus())
+    }
     draft.preferences = current?.preferences ?? false
     draft.analytics = current?.analytics ?? false
     draft.marketing = current?.marketing ?? false
@@ -30,16 +56,22 @@ function saveDetailed() {
   <div
     v-if="cookiePreferences.settingsOpen.value"
     class="cookie-layer"
+    :class="{ expanded: detailsOpen, revisiting: cookiePreferences.hasChoice.value }"
     role="dialog"
     aria-modal="false"
     aria-labelledby="cookie-title"
     data-testid="cookie-preferences"
+    @keydown.esc="close"
   >
     <section class="cookie-panel">
-      <h2 id="cookie-title">Cookies и аналитика</h2>
-      <p>
-        Необходимое хранилище — для входа. Аналитика — только с вашего разрешения.
-      </p>
+      <div class="cookie-intro">
+        <button v-if="detailsOpen || cookiePreferences.hasChoice.value" ref="closeButton" type="button" class="dismiss"
+          aria-label="Закрыть настройки cookies" @click="close">
+          <X :size="18" aria-hidden="true" />
+        </button>
+        <h2 id="cookie-title">Cookies и аналитика</h2>
+        <p>Cookies нужны для входа. Аналитика включается только с твоего согласия.</p>
+      </div>
 
       <div v-if="detailsOpen" class="cookie-details" data-testid="cookie-details">
         <p>Версия политики: {{ COOKIE_POLICY_VERSION }}.</p>
@@ -66,17 +98,17 @@ function saveDetailed() {
 
       <div class="cookie-actions">
         <button type="button" class="cookie-secondary" data-testid="accept-necessary" @click="cookiePreferences.acceptNecessary">
-          Принять необходимые
+          Только необходимые
         </button>
-        <button type="button" class="glow-button" data-testid="accept-all" @click="cookiePreferences.acceptAll">
+        <button type="button" class="cookie-secondary" data-testid="accept-all" @click="cookiePreferences.acceptAll">
           Принять все
         </button>
       </div>
       <div class="cookie-links">
-        <button type="button" class="details-toggle" :aria-expanded="detailsOpen" @click="detailsOpen = !detailsOpen">
+        <button v-if="!cookiePreferences.hasChoice.value" ref="toggleButton" type="button" class="details-toggle" :aria-expanded="detailsOpen" @click="toggleDetails">
           {{ detailsOpen ? 'Скрыть детали' : 'Детальная настройка' }}
         </button>
-        <RouterLink to="/legal/cookies" class="cookie-link">Политика cookies</RouterLink>
+        <RouterLink to="/legal/cookies" target="_blank" rel="noopener" class="cookie-link">Политика cookies</RouterLink>
       </div>
     </section>
   </div>
@@ -84,92 +116,100 @@ function saveDetailed() {
 
 <style scoped>
 .cookie-layer {
+  position: relative;
+  z-index: 20;
+  padding: .5rem 1rem max(.7rem, env(safe-area-inset-bottom));
+}
+.cookie-layer.expanded, .cookie-layer.revisiting {
   position: fixed;
-  z-index: 100;
   inset: auto 0 0;
-  padding: 0.6rem;
-  background: linear-gradient(0deg, rgba(4, 2, 10, 0.96), rgba(4, 2, 10, 0.16));
 }
 .cookie-panel {
-  width: min(48rem, 100%);
-  margin: 0 auto;
-  border: 1px solid rgba(245, 194, 107, 0.42);
-  border-radius: 1rem;
-  background: #13082a;
-  box-shadow: 0 1.5rem 4rem rgba(0, 0, 0, 0.52);
-  max-height: calc(100dvh - 1.2rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .1rem 1.5rem;
+  width: min(68rem, 100%);
+  max-height: calc(100dvh - 5.5rem);
+  margin: auto;
+  padding: .8rem 1.2rem;
   overflow-y: auto;
-  padding: 0.8rem;
-  color: rgba(224, 212, 186, 0.84);
-}
-.cookie-panel h2 {
-  margin-bottom: 0.35rem;
-  color: #f5c26b;
-  font-size: 1rem;
-}
-.cookie-panel p,
-.cookie-details {
-  font-size: 0.78rem;
+  overscroll-behavior: contain;
+  color: var(--subtle);
+  background: #1c172b;
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  font-size: .81rem;
   line-height: 1.55;
 }
-.details-toggle,
-.cookie-link {
-  display: inline-block;
-  color: #f5c26b;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
+.dismiss { float: right; width: 44px; height: 44px; margin: -.45rem -.55rem 0 .4rem; display: grid; place-items: center; color: var(--ink); }
+.cookie-intro h2 {
+  display: inline;
+  margin-right: .55rem;
+  color: var(--ink);
+  font: 600 .85rem/1.5 system-ui, sans-serif;
 }
-.cookie-links {
+.cookie-intro p { display: inline; }
+.expanded .cookie-panel {
+  max-width: 39rem;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem 0.7rem;
-  margin-top: 0.45rem;
-  font-size: 0.75rem;
+  flex-direction: column;
+  align-items: stretch;
+  gap: .65rem;
+  padding: 1.3rem;
+  box-shadow: 0 18px 80px #070211bd;
 }
+.cookie-links, .cookie-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .2rem .85rem;
+}
+.cookie-links { font-size: .78rem; }
+.cookie-actions { grid-area: 1 / 2 / 3 / 3; gap: .55rem; }
 .cookie-links > * {
-  min-height: 1.75rem;
+  min-height: 28px;
   display: inline-flex;
   align-items: center;
+  color: var(--gold);
 }
+.cookie-links > *:hover { text-decoration: underline; text-underline-offset: .2rem; }
 .cookie-details {
   display: grid;
-  gap: 0.65rem;
-  margin-top: 0.85rem;
-  padding: 0.8rem;
-  border-radius: 0.75rem;
-  background: rgba(0, 0, 0, 0.24);
+  gap: .85rem;
+  padding: .9rem 0;
+  border-block: 1px solid var(--rule);
 }
-.cookie-details label {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.6rem;
-}
-.cookie-details input {
-  margin-top: 0.2rem;
-  accent-color: #f5c26b;
-}
-.cookie-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.5rem;
-  margin-top: 0.6rem;
-}
+.cookie-details label { display: flex; align-items: flex-start; gap: .75rem; cursor: pointer; }
+.cookie-details input { margin-top: .2rem; width: 16px; height: 16px; flex-shrink: 0; accent-color: var(--gold); }
 .cookie-secondary {
-  min-height: 2.75rem;
-  border: 1px solid rgba(224, 212, 186, 0.3);
-  border-radius: 999px;
-  padding: 0.65rem 1rem;
-  color: rgba(224, 212, 186, 0.9);
+  min-height: 44px;
+  padding: .55rem .95rem;
+  border: 1px solid #d6bad14f;
+  border-radius: 10px;
+  background: #f0cef509;
+  color: var(--ink);
+  font-weight: 500;
 }
-@media (max-width: 640px) {
-  .cookie-actions > * {
-    flex: 1;
-    min-width: 0;
-    min-height: 2.75rem;
-    padding: 0.55rem 0.45rem;
-    font-size: 0.75rem;
+.cookie-secondary:hover { background: #f0cef51f; }
+@media (max-width: 760px) {
+  .cookie-layer { padding: .4rem .75rem .9rem; }
+  .cookie-panel, .expanded .cookie-panel {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding: .9rem;
+    gap: .5rem;
+    font-size: .78rem;
+    max-width: 35rem;
   }
+  .cookie-intro h2 { display: block; margin-bottom: .15rem; }
+  .cookie-actions > * { flex: 1; padding-inline: .35rem; }
+  .cookie-links { justify-content: space-between; font-size: .75rem; }
+}
+@media (max-width: 359px) {
+  .cookie-links { gap: .2rem .4rem; font-size: .7rem; }
+  .cookie-actions { gap: .4rem; font-size: .73rem; }
+  .cookie-actions > :first-child { flex: 1.3; }
 }
 </style>

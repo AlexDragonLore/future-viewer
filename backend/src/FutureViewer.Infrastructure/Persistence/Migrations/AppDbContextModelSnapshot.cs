@@ -367,6 +367,30 @@ namespace FutureViewer.Infrastructure.Persistence.Migrations
                     b.ToTable("deck_variants", (string)null);
                 });
 
+            modelBuilder.Entity("FutureViewer.Domain.Entities.GuestReadingRegistration", b =>
+                {
+                    b.Property<Guid>("ReadingId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("reading_id");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("ReadingId");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("UserId")
+                        .IsUnique();
+
+                    b.ToTable("guest_reading_registrations", (string)null);
+                });
+
             modelBuilder.Entity("FutureViewer.Domain.Entities.LegalDocument", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1059,6 +1083,21 @@ namespace FutureViewer.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Card");
+                });
+
+            modelBuilder.Entity("FutureViewer.Domain.Entities.GuestReadingRegistration", b =>
+                {
+                    b.HasOne("FutureViewer.Domain.Entities.Reading", null)
+                        .WithMany()
+                        .HasForeignKey("ReadingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("FutureViewer.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("FutureViewer.Domain.Entities.PaymentOrder", b =>

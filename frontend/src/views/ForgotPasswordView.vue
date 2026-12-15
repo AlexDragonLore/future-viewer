@@ -11,6 +11,8 @@ const error = ref<string | null>(null)
 const sent = ref(false)
 
 async function submit() {
+  if (busy.value || sent.value) return
+  email.value = email.value.trim()
   busy.value = true
   error.value = null
   try {
@@ -25,14 +27,14 @@ async function submit() {
 </script>
 
 <template>
-  <main class="forgot-page min-h-screen flex items-center justify-center px-4 sm:px-6 py-10">
+  <main class="forgot-page min-h-[65svh] flex items-center justify-center px-4 sm:px-6 py-10">
     <section class="mystic-card p-6 sm:p-8 w-full max-w-md">
-      <div class="forgot-kicker text-mystic-accent text-xs tracking-[0.4em] mb-2 text-center">✦ ВРАТА ✦</div>
+      <div class="forgot-kicker text-mystic-accent text-xs tracking-[0.4em] mb-2 text-center">Личный кабинет</div>
       <h1 class="font-display text-3xl gold-text text-center mb-6">Забыли пароль?</h1>
 
-      <div v-if="sent" class="text-center space-y-4">
+      <div v-if="sent" role="status" class="text-center space-y-4">
         <p class="text-sm text-mystic-accent">
-          Если такой email существует, мы отправили письмо с инструкциями. Проверьте почтовый ящик.
+          Если на этот адрес зарегистрирован аккаунт, мы отправили письмо. Ссылка действует один час. Проверьте также папку «Спам».
         </p>
         <router-link to="/auth" class="underline text-mystic-accent text-sm">
           Вернуться ко входу
@@ -40,23 +42,25 @@ async function submit() {
       </div>
 
       <form v-else class="space-y-4" @submit.prevent="submit">
-        <p class="text-sm text-mystic-silver/70">
-          Введите email, с которым регистрировались — мы пришлём ссылку для восстановления пароля.
+        <p class="text-sm text-mystic-silver/90">
+          Укажите адрес, с которым регистрировались. На него придёт ссылка для восстановления пароля.
         </p>
+        <label class="block text-sm" for="recovery-email">Электронная почта</label>
         <input
+          id="recovery-email"
+          maxlength="256" autocapitalize="none" spellcheck="false" :disabled="busy"
           v-model="email"
           type="email"
-          placeholder="Электронная почта"
+          placeholder="name@example.com"
           autocomplete="email"
-          aria-label="Электронная почта"
           required
           class="w-full bg-black/30 border border-mystic-accent/30 rounded-lg p-3 focus:outline-none focus:border-mystic-accent"
         />
-        <div v-if="error" class="text-sm text-red-300">{{ error }}</div>
-        <button type="submit" class="glow-button w-full" :disabled="busy">
-          {{ busy ? '...' : 'Отправить письмо' }}
+        <div v-if="error" role="alert" class="text-sm text-red-300">{{ error }}</div>
+        <button type="submit" class="primary-action" :disabled="busy">
+          {{ busy ? 'Отправляем…' : 'Отправить письмо' }}
         </button>
-        <div class="text-center text-xs text-mystic-silver/60">
+        <div class="text-center text-sm text-mystic-silver/90">
           <router-link to="/auth" class="underline hover:text-mystic-accent">
             Вернуться ко входу
           </router-link>

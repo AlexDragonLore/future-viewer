@@ -14,6 +14,8 @@ public sealed class ReadingHistorySummaryDto
     public string? InterpretationPreview { get; init; }
 }
 
+public sealed record ReadingHistorySearchRequest(string Query, int Page = 1, int PageSize = 20);
+
 public sealed class ReadingHistoryPageDto
 {
     public required IReadOnlyList<ReadingHistorySummaryDto> Items { get; init; }

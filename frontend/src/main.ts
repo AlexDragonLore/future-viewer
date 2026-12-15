@@ -17,13 +17,18 @@ async function mountApp() {
     await router.isReady()
     app.mount('#app')
     await nextTick()
-    requestAnimationFrame(() => {
-      document.dispatchEvent(new Event('fv:app-ready'))
-      // A failed download of the small startup controller must not hide a ready app.
-      if (!document.body.classList.contains('startup-pending')) {
-        document.getElementById('startup-splash')?.remove()
-      }
-    })
+    // A background tab opened from email may not get animation frames.
+    // Unlock the mounted route in the same tick so it can already accept input.
+    document.dispatchEvent(new Event('fv:app-ready'))
+    const splash = document.getElementById('startup-splash')
+    if (splash && !splash.classList.contains('startup-leaving')) {
+      // Fallback when the standalone startup controller failed to load.
+      document.body.classList.remove('startup-pending')
+      const appRoot = document.getElementById('app')
+      appRoot?.removeAttribute('inert')
+      appRoot?.removeAttribute('aria-hidden')
+      splash.remove()
+    }
   } catch (error) {
     document.dispatchEvent(new Event('fv:app-error'))
     console.error('Unable to start the application', error)

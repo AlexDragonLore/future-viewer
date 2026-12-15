@@ -36,6 +36,39 @@ public sealed class ReadingRepository : IReadingRepository
             .FirstOrDefaultAsync(r => r.Id == id, ct);
     }
 
+    public async Task<bool> RememberGuestForRegistrationAsync(Guid userId, Guid readingId, CancellationToken ct = default)
+    {
+        // The id comes from an authenticated ticket, never from a client-supplied id.
+        // Correcting a mistyped address supersedes the older pending association.
+        var now = DateTime.UtcNow;
+        var lifetime = GuestReadingRetention.AccessDuration;
+        var cutoff = now - lifetime;
+        var rows = await _db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO guest_reading_registrations (reading_id, user_id, expires_at)
+            SELECT id, {userId}, created_at + {lifetime}
+            FROM readings
+            WHERE id = {readingId} AND user_id IS NULL AND NOT saved_to_history
+              AND deleted_from_history_at IS NULL AND created_at > {cutoff}
+              AND ai_interpretation IS NOT NULL AND ai_interpretation <> ''
+            FOR UPDATE
+            ON CONFLICT (reading_id) DO UPDATE SET user_id = excluded.user_id
+            """, ct);
+        return rows == 1;
+    }
+
+    public Task<Reading?> GetRegistrationGuestAsync(Guid userId, CancellationToken ct = default)
+    {
+        var now = DateTime.UtcNow;
+        var cutoff = now - GuestReadingRetention.AccessDuration;
+        return _db.Readings.AsNoTracking()
+            .Include(r => r.Cards).ThenInclude(c => c.Card)
+            .Where(r => r.UserId == null && !r.SavedToHistory && r.DeletedFromHistoryAt == null
+                && r.CreatedAt > cutoff && r.AiInterpretation != null && r.AiInterpretation != ""
+                && _db.GuestReadingRegistrations.Any(link => link.ReadingId == r.Id
+                    && link.UserId == userId && link.ExpiresAt > now))
+            .SingleOrDefaultAsync(ct);
+    }
+
     public async Task<IReadOnlyList<Reading>> GetHistoryAsync(Guid userId, int take = 50, CancellationToken ct = default)
     {
         return await _db.Readings
@@ -56,12 +89,25 @@ public sealed class ReadingRepository : IReadingRepository
             .ToListAsync(ct);
     }
 
-    private IQueryable<Reading> VisibleHistory(Guid userId) => _db.Readings.AsNoTracking()
-        .Where(r => r.UserId == userId && r.SavedToHistory && r.DeletedFromHistoryAt == null);
+    private IQueryable<Reading> VisibleHistory(Guid userId, string? search)
+    {
+        var visible = _db.Readings.AsNoTracking()
+            .Where(r => r.UserId == userId && r.SavedToHistory && r.DeletedFromHistoryAt == null);
+        if (string.IsNullOrWhiteSpace(search)) return visible;
+
+        var term = search.Trim().ToLowerInvariant().Replace('ё', 'е');
+        var spreads = Enum.GetValues<SpreadType>()
+            .Where(type => Spread.From(type).Name.ToLowerInvariant().Replace('ё', 'е').Contains(term)
+                || (type == SpreadType.ThreeCard && "три карты".Contains(term)))
+            .ToArray();
+        return visible.Where(r => spreads.Contains(r.SpreadType)
+            || r.Question.ToLower().Replace("ё", "е").Contains(term)
+            || r.Cards.Any(c => c.Card.Name.ToLower().Replace("ё", "е").Contains(term)));
+    }
 
     public async Task<IReadOnlyList<ReadingHistorySummaryDto>> GetHistorySummaryAsync(
-        Guid userId, int skip, int take, CancellationToken ct = default) =>
-        await VisibleHistory(userId).OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id)
+        Guid userId, int skip, int take, string? search = null, CancellationToken ct = default) =>
+        await VisibleHistory(userId, search).OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id)
             .Skip(skip).Take(take)
             .Select(r => new ReadingHistorySummaryDto
             {
@@ -72,8 +118,8 @@ public sealed class ReadingRepository : IReadingRepository
                     ? null : r.AiInterpretation.Substring(0, ReadingHistorySummaryDto.PreviewLength)
             }).ToListAsync(ct);
 
-    public Task<int> CountHistoryAsync(Guid userId, CancellationToken ct = default) =>
-        VisibleHistory(userId).CountAsync(ct);
+    public Task<int> CountHistoryAsync(Guid userId, string? search = null, CancellationToken ct = default) =>
+        VisibleHistory(userId, search).CountAsync(ct);
 
     public async Task UpdateAsync(Reading reading, CancellationToken ct = default)
     {
@@ -203,6 +249,8 @@ public sealed class ReadingRepository : IReadingRepository
                 .SetProperty(r => r.Question, question)
                 .SetProperty(r => r.AiInterpretation, interpretation)
                 .SetProperty(r => r.SavedToHistory, true), ct);
+        if (updated == 1)
+            await _db.GuestReadingRegistrations.Where(link => link.ReadingId == id).ExecuteDeleteAsync(ct);
         return updated == 1;
     }
 
@@ -219,6 +267,52 @@ public sealed class ReadingRepository : IReadingRepository
     public Task<int> CountSinceAsync(DateTime fromUtc, CancellationToken ct = default)
     {
         return _db.Readings.CountAsync(r => r.CreatedAt >= fromUtc, ct);
+    }
+
+    public async Task<IReadOnlyList<ReadingRetentionDay>> GetReadingRetentionAsync(
+        DateOnly fromUtc, DateOnly todayUtc, CancellationToken ct = default)
+    {
+        var start = fromUtc.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var end = todayUtc.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+
+        // Bound the initial scan by created_at. Probe (user_id, created_at) for
+        // earlier activity and each exact return day. Only aggregates leave PostgreSQL.
+        return await _db.Database.SqlQuery<ReadingRetentionDay>($"""
+            WITH recent AS (
+                SELECT user_id, (MIN(created_at) AT TIME ZONE 'UTC')::date AS first_day
+                FROM readings
+                WHERE user_id IS NOT NULL AND created_at >= {start} AND created_at < {end}
+                GROUP BY user_id
+            ), starters AS (
+                SELECT r.user_id, r.first_day
+                FROM recent r
+                JOIN users u ON u.id = r.user_id AND NOT u.is_admin
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM readings prior
+                    WHERE prior.user_id = r.user_id AND prior.created_at < {start}
+                )
+            )
+            SELECT s.first_day AS "Date", COUNT(*)::int AS "Started",
+                   CASE WHEN s.first_day + 1 < {todayUtc} THEN
+                       COUNT(*) FILTER (WHERE EXISTS (
+                           SELECT 1 FROM readings d
+                           WHERE d.user_id = s.user_id
+                             AND d.created_at >= ((s.first_day + 1)::timestamp AT TIME ZONE 'UTC')
+                             AND d.created_at <  ((s.first_day + 2)::timestamp AT TIME ZONE 'UTC')
+                       ))::int
+                   END AS "ReturnedD1",
+                   CASE WHEN s.first_day + 7 < {todayUtc} THEN
+                       COUNT(*) FILTER (WHERE EXISTS (
+                           SELECT 1 FROM readings d
+                           WHERE d.user_id = s.user_id
+                             AND d.created_at >= ((s.first_day + 7)::timestamp AT TIME ZONE 'UTC')
+                             AND d.created_at <  ((s.first_day + 8)::timestamp AT TIME ZONE 'UTC')
+                       ))::int
+                   END AS "ReturnedD7"
+            FROM starters s
+            GROUP BY s.first_day
+            ORDER BY s.first_day DESC
+            """).ToListAsync(ct);
     }
 
     public async Task<IReadOnlyList<DateTime>> GetDistinctReadingDatesAsync(

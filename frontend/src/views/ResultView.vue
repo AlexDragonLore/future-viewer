@@ -1,42 +1,42 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { ArrowRight, Check, History, LockKeyhole, Sparkles } from 'lucide-vue-next'
 import { useReadingStore } from '@/stores/useReadingStore'
 import { useAuthStore } from '@/stores/useAuthStore'
 import { usePublicConfigStore } from '@/stores/usePublicConfigStore'
 import { clearUnlockedGuestReading, getGuestContinuation, getUnlockedGuestReading } from '@/utils/guestReading'
-import CardFlip from '@/components/cards/CardFlip.vue'
+import ReadingCards from '@/components/cards/ReadingCards.vue'
 import AiDisclaimer from '@/components/AiDisclaimer.vue'
 import SubscriptionBanner from '@/components/SubscriptionBanner.vue'
+import NextDailyCard from '@/components/NextDailyCard.vue'
+import { useMotionPreferences } from '@/composables/useMotionPreferences'
+import { useReadingDay } from '@/composables/useReadingDay'
 import { safeMarkdown } from '@/utils/safeMarkdown'
 import { trackGoalOnce } from '@/analytics/metrika'
+import '@/assets/styles/reading.css'
 
 const router = useRouter()
 const store = useReadingStore()
 const auth = useAuthStore()
 const publicConfig = usePublicConfigStore()
+const { nextReset } = useReadingDay()
+const { prefersReducedMotion } = useMotionPreferences()
 const restoring = ref(false)
-const locked = computed(() => reading.value?.isPreview === true)
-
 const reading = computed(() => store.current)
-const guestOpenedFree = computed(() => !locked.value && auth.subscription !== null && !auth.subscriptionLoading
-  && !auth.isSubscribed && reading.value?.id === getUnlockedGuestReading(auth.userId)?.readingId)
+const locked = computed(() => reading.value?.isPreview === true)
+const guestOpened = computed(() => !locked.value && !restoring.value && auth.isAuthenticated
+  && reading.value?.id === getUnlockedGuestReading(auth.userId)?.readingId)
+const guestExpiry = computed(() => {
+  if (!locked.value) return null
+  const expiresAt = getGuestContinuation()?.expiresAt
+  return expiresAt && new Date(expiresAt).toLocaleString('ru-RU', {
+    day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+  })
+})
 watch(reading, (value) => {
   if (value?.isPreview) trackGoalOnce('guest_preview_viewed', value.id)
 }, { immediate: true, flush: 'post' })
-
-const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1024)
-function onResize() {
-  viewportWidth.value = window.innerWidth
-}
-onMounted(() => window.addEventListener('resize', onResize))
-onBeforeUnmount(() => window.removeEventListener('resize', onResize))
-
-const cardWidth = computed(() => {
-  if (viewportWidth.value <= 380) return 96
-  if (viewportWidth.value <= 640) return 110
-  return 130
-})
 
 const displayed = ref('')
 const renderedHtml = ref('')
@@ -107,11 +107,11 @@ function cancelMarkdownRender() {
 }
 
 function scheduleAutoScroll() {
-  if (disposed || scrollRafId !== null || !shouldFollowStream) return
+  if (disposed || prefersReducedMotion.value || scrollRafId !== null || !shouldFollowStream) return
   if (typeof requestAnimationFrame === 'undefined') return
   scrollRafId = requestAnimationFrame(() => {
     scrollRafId = null
-    if (disposed || !shouldFollowStream) return
+    if (disposed || prefersReducedMotion.value || !shouldFollowStream) return
     const tail = streamTail.value
     if (tail && typeof tail.scrollIntoView === 'function') {
       tail.scrollIntoView({ block: 'end', inline: 'nearest', behavior: 'auto' })
@@ -150,11 +150,13 @@ watch(
   { immediate: true },
 )
 
-const showPaidOffer = computed(() => auth.isAuthenticated && auth.subscription !== null
-  && !auth.subscriptionLoading && !auth.isSubscribed
+const ready = computed(() => auth.isAuthenticated && auth.subscription !== null
+  && !auth.subscriptionLoading && !streaming.value && !store.loading && !restoring.value)
+const fullAnswer = computed(() => auth.isAuthenticated && !streaming.value && !restoring.value
+  && !locked.value && !store.error && Boolean(targetText.value.trim()))
+const showPaidOffer = computed(() => ready.value && !auth.isSubscribed
   && publicConfig.paymentsEnabled && publicConfig.paidProducts.length > 0
-  && (!locked.value || store.guestUnlockBlocked) && !streaming.value && !store.loading && !restoring.value
-  && Boolean(targetText.value.trim()))
+  && (locked.value ? store.guestUnlockBlocked && Boolean(targetText.value.trim()) : fullAnswer.value))
 
 onMounted(async () => {
   shouldFollowStream = true
@@ -171,9 +173,13 @@ onMounted(async () => {
 })
 
 async function resumeGuest() {
+  if (restoring.value) return
   restoring.value = true
-  await store.restoreGuest()
-  restoring.value = false
+  try {
+    await store.restoreGuest()
+  } finally {
+    restoring.value = false
+  }
 }
 
 onBeforeUnmount(() => {
@@ -195,64 +201,69 @@ function again() {
 </script>
 
 <template>
-  <main v-if="reading" class="result-page min-h-screen px-4 sm:px-6 py-12 sm:py-16 flex flex-col items-center">
-    <header class="text-center mb-10">
-      <div class="result-kicker text-mystic-accent text-xs tracking-[0.4em] mb-2">✦ {{ reading.spreadName.toUpperCase() }} ✦</div>
-      <h1 class="font-display text-3xl sm:text-4xl md:text-5xl gold-text">Расклад раскрыт</h1>
-      <p v-if="guestOpenedFree" class="text-mystic-accent mt-3" data-testid="guest-opened-free">Полное толкование открыто бесплатно</p>
-      <p class="result-question text-mystic-silver/60 mt-2 italic">«{{ reading.question }}»</p>
+  <main v-if="reading" class="result-page reading-page">
+    <header>
+      <p class="eyebrow"><Sparkles :size="16" aria-hidden="true" /> {{ reading.spreadName.toUpperCase() }}</p>
+      <h1>Расклад раскрыт</h1>
+      <p class="reading-question">«{{ reading.question }}»</p>
+      <p v-if="guestOpened" class="opened" data-testid="guest-opened">
+        <Check :size="17" aria-hidden="true" /> Полное толкование открыто
+      </p>
     </header>
 
-    <section class="cards-grid mb-12">
-      <div v-for="card in reading.cards" :key="card.position" class="card-entry">
-        <div class="text-xs text-mystic-accent/80 uppercase tracking-widest mb-2 text-center">
-          {{ card.positionName }}
-        </div>
-        <CardFlip :card="card" :face-up="true" :width="cardWidth" />
-        <div v-if="!locked" class="text-xs text-mystic-silver/60 mt-2 text-center max-w-[140px]">
-          {{ card.meaning }}
-        </div>
-      </div>
-    </section>
+    <ReadingCards :cards="reading.cards" :preview="locked" />
 
-    <section class="mystic-card max-w-2xl w-full p-5 sm:p-8 mb-8">
-      <div class="text-xs uppercase tracking-widest text-mystic-accent/80 mb-3">{{ locked ? 'Начало толкования' : 'Интерпретация' }}</div>
-      <div class="prose-mystic text-mystic-silver leading-relaxed" v-html="renderedHtml" /><span v-if="streaming" class="caret">▮</span><span ref="streamTail" class="stream-tail" aria-hidden="true"></span>
+    <section class="mystic-card interpretation">
+      <div class="eyebrow">{{ locked ? 'Начало толкования' : 'Толкование' }}</div>
+      <div class="prose-mystic" v-html="renderedHtml" />
+      <p v-if="streaming" class="progress" role="status"><span class="caret" aria-hidden="true">✦</span> Готовлю толкование…</p>
+      <span ref="streamTail" class="stream-tail" aria-hidden="true"></span>
+      <div v-if="!locked && !streaming && (store.error || !targetText.trim())" class="retry" role="alert">
+        Ответ получен не полностью. Проверь сохранённый расклад в истории.
+        <RouterLink to="/history" class="reading-nav">К истории</RouterLink>
+      </div>
       <div v-if="locked && !streaming" class="guest-unlock" data-testid="guest-unlock">
-        <div class="guest-hidden-lines" aria-hidden="true"><i></i><i></i><i></i></div>
-        <h2 class="font-display text-2xl gold-text">Что карты подсказывают дальше?</h2>
-        <p v-if="!auth.isAuthenticated">Ты прочитал начало. Создай бесплатный аккаунт, чтобы открыть полное толкование этого расклада.</p>
-        <p v-else-if="store.guestUnlockBlocked">Этот расклад сейчас недоступен бесплатно. Полное толкование можно открыть с платным доступом или вернуться к карте дня.</p>
+        <LockKeyhole :size="21" aria-hidden="true" />
+        <h2>Как дочитать расклад?</h2>
         <template v-if="!auth.isAuthenticated">
-          <RouterLink :to="{ name: 'auth', query: { mode: 'register', redirect: '/result' } }" class="glow-button guest-register">
-            Зарегистрироваться и дочитать
+          <p>Создай аккаунт и подтверди почту, чтобы бесплатно открыть полное толкование этого расклада. Карты останутся теми же.</p>
+          <RouterLink :to="{ name: 'auth', query: { mode: 'register', redirect: '/result' } }" class="primary-action guest-register">
+            Зарегистрироваться и дочитать <ArrowRight :size="18" aria-hidden="true" />
           </RouterLink>
-          <RouterLink :to="{ name: 'auth', query: { redirect: '/result' } }" class="guest-login">
+          <RouterLink :to="{ name: 'auth', query: { redirect: '/result' } }" class="reading-nav">
             Уже есть аккаунт? Войти
           </RouterLink>
-          <p class="guest-retention">Этот расклад ждёт тебя 24 часа. После подтверждения почты продолжим отсюда. Затем — одна карта в день бесплатно.</p>
+          <p class="guest-retention">
+            <template v-if="guestExpiry">Расклад доступен в этом браузере до {{ guestExpiry }}.</template>
+            После первого расклада — одна бесплатная карта в день.
+          </p>
         </template>
         <template v-else>
+          <p v-if="store.guestUnlockBlocked">Этот расклад сейчас недоступен бесплатно. Можно открыть его с Pro или перейти к карте дня.</p>
           <p v-if="store.error" role="alert">{{ store.error }}</p>
-          <button v-if="!store.guestUnlockBlocked" class="glow-button" :disabled="restoring" @click="resumeGuest">
+          <button v-if="!store.guestUnlockBlocked" type="button" class="primary-action"
+            :disabled="restoring" @click="resumeGuest">
             {{ restoring ? 'Открываю продолжение…' : 'Открыть полное толкование' }}
           </button>
         </template>
       </div>
     </section>
 
-    <SubscriptionBanner
-      v-if="showPaidOffer"
-      class="max-w-2xl w-full mb-6"
-      data-testid="result-paid-offer"
-      :message="locked ? 'Платный доступ к этому и новым раскладам' : 'Для следующих раскладов: все 3 формата без лимита'"
-      :button-label="locked ? 'Оплатить доступ' : 'Оплатить следующие расклады'"
-    />
-
-    <AiDisclaimer class="max-w-2xl w-full mb-8" />
-
-    <button :class="locked ? 'guest-login' : 'glow-button'" @click="again">{{ store.guestUnlockBlocked ? 'Перейти к карте дня' : locked ? 'На главную' : 'Новый расклад' }}</button>
+    <nav v-if="fullAnswer" class="reading-actions" aria-label="Действия с раскладом">
+      <RouterLink to="/history" class="reading-nav"><History :size="16" aria-hidden="true" /> История раскладов</RouterLink>
+      <button type="button" class="glow-button" @click="again">Новый расклад</button>
+    </nav>
+    <NextDailyCard v-if="ready && fullAnswer && (!auth.canCreateReading || auth.isSubscribed)"
+      :included="auth.isSubscribed" :reset="nextReset" class="w-full mt-5" />
+    <SubscriptionBanner v-if="showPaidOffer" class="w-full mt-5" data-testid="result-paid-offer"
+      :message="locked ? 'Платный доступ к этому и новым раскладам' : 'Все три формата для следующих раскладов'"
+      :button-label="locked ? 'Оплатить доступ' : 'Оплатить следующие расклады'" />
+    <AiDisclaimer />
+    <button v-if="!streaming && !fullAnswer" type="button" :class="locked ? 'reading-nav' : 'glow-button mt-5'" @click="again">
+      {{ store.guestUnlockBlocked ? 'Перейти к карте дня' : locked ? 'На главную' : 'Новый расклад' }}
+    </button>
   </main>
+
   <main v-else class="min-h-screen px-4 py-16 flex flex-col items-center" aria-live="polite">
     <section class="mystic-card max-w-xl w-full p-8 text-center space-y-5">
       <h1 class="font-display text-2xl gold-text">Твой расклад</h1>
@@ -260,99 +271,31 @@ function again() {
       <template v-else>
         <p v-if="auth.isAuthenticated && !store.error">Открой сохранённый расклад в истории.</p>
         <p v-else role="alert">{{ store.error || 'Срок хранения расклада истёк. Можно открыть новый расклад.' }}</p>
-        <RouterLink v-if="auth.isAuthenticated" to="/history" class="glow-button block" data-testid="recover-reading-history">Открыть историю раскладов</RouterLink>
-        <button v-if="getGuestContinuation() || getUnlockedGuestReading(auth.userId)" class="glow-button" @click="resumeGuest">Попробовать ещё раз</button>
-        <RouterLink to="/" class="guest-login">Открыть новый расклад</RouterLink>
+        <RouterLink v-if="auth.isAuthenticated" to="/history" class="primary-action" data-testid="recover-reading-history">Открыть историю раскладов</RouterLink>
+        <button v-if="getGuestContinuation() || getUnlockedGuestReading(auth.userId)" class="glow-button" @click="resumeGuest()">Попробовать ещё раз</button>
+        <RouterLink to="/" class="reading-nav">Открыть новый расклад</RouterLink>
       </template>
     </section>
   </main>
 </template>
 
 <style scoped>
+.opened { display: inline-flex; gap: .4rem; align-items: center; margin-top: .75rem; color: var(--gold); font-size: .88rem; }
 .guest-unlock {
-  margin-top: 1.5rem;
   display: grid;
-  gap: 1rem;
+  justify-items: center;
+  gap: .8rem;
+  margin-top: 1.65rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--rule);
   text-align: center;
-  color: rgba(224, 212, 186, 0.8);
-  line-height: 1.6;
+  line-height: 1.55;
 }
-.guest-hidden-lines { display: grid; gap: 0.7rem; padding: 0.4rem 0 1rem; }
-.guest-hidden-lines i { height: 0.55rem; border-radius: 1rem; background: rgba(224, 212, 186, 0.12); }
-.guest-hidden-lines i:nth-child(2) { width: 86%; opacity: 0.6; }
-.guest-hidden-lines i:last-child { width: 60%; opacity: 0.3; }
-.guest-register { display: block; white-space: normal; line-height: 1.5; }
-.guest-login { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; color: #f5c26b; font-size: 0.85rem; text-decoration: underline; text-underline-offset: 3px; }
-.guest-unlock .guest-retention { font-size: 0.75rem; color: rgba(224, 212, 186, 0.55); }
-.cards-grid {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: clamp(0.5rem, 2vw, 2rem);
-  max-width: 1000px;
-  width: 100%;
-}
-.card-entry {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  max-width: 9rem;
-}
-.prose-mystic :deep(h2) {
-  font-size: 1.1rem;
-  font-weight: 600;
-  color: #f5c26b;
-  margin-top: 1.25rem;
-  margin-bottom: 0.4rem;
-  letter-spacing: 0.05em;
-}
-.prose-mystic :deep(strong) {
-  color: #e8d5a3;
-  font-weight: 600;
-}
-.prose-mystic :deep(ul) {
-  list-style: disc;
-  padding-left: 1.25rem;
-  margin: 0.4rem 0;
-}
-.prose-mystic :deep(li) {
-  margin-bottom: 0.2rem;
-}
-.prose-mystic :deep(p) {
-  margin-bottom: 0.6rem;
-  overflow-wrap: anywhere;
-}
-.caret {
-  display: inline-block;
-  animation: blink 0.9s steps(2, start) infinite;
-  color: #f5c26b;
-  margin-left: 2px;
-}
-@media (prefers-reduced-motion: reduce) { .caret { animation: none; } }
-@keyframes blink {
-  to {
-    visibility: hidden;
-  }
-}
-@media (max-width: 640px) {
-  .result-page {
-    padding-top: 2rem;
-    padding-bottom: 2.5rem;
-  }
-  .result-kicker {
-    letter-spacing: 0.14em;
-    line-height: 1.45;
-  }
-  .result-question {
-    overflow-wrap: anywhere;
-    line-height: 1.45;
-  }
-  .cards-grid {
-    gap: 1rem 0.65rem;
-    margin-bottom: 2rem;
-  }
-  .card-entry {
-    max-width: 7.2rem;
-  }
-}
+.guest-unlock > svg, .progress { color: var(--gold); }
+.guest-unlock h2 { font-size: clamp(1.55rem, 3.5vw, 2rem); line-height: 1.15; }
+.guest-unlock p { color: #dacedf; font-size: .96rem; text-wrap: pretty; }
+.guest-unlock .guest-retention { color: var(--subtle); font-size: .82rem; max-width: 29rem; }
+.guest-register { max-width: 25rem; margin-top: .3rem; }
+.progress, .retry { font-size: .88rem; margin-top: .75rem; }
+.retry { color: #fac5c5; }
 </style>

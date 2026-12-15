@@ -14,6 +14,7 @@ public static class DomainServicesExtensions
         services.AddScoped<CardDeckService>();
         services.AddScoped<InterpretationService>();
         services.AddScoped<ReadingService>();
+        services.AddScoped<GuestRegistrationService>();
         services.AddScoped<AuthService>();
         services.AddScoped<SubscriptionService>();
         services.AddScoped<AchievementService>();

@@ -272,13 +272,16 @@ public sealed class PrivacyRepository : IPrivacyRepository
         await _db.SaveChangesAsync(ct);
     }
 
-    public Task<int> PurgeGuestReadingsBeforeAsync(
+    public async Task<int> PurgeGuestReadingsBeforeAsync(
         DateTime cutoff, CancellationToken ct = default, int batchSize = 500)
     {
         var take = Math.Clamp(batchSize, 1, 1000);
+        // Pending links expire after 24 hours, ahead of the guest content cleanup.
+        var now = DateTime.UtcNow;
+        await _db.GuestReadingRegistrations.Where(link => link.ExpiresAt <= now).ExecuteDeleteAsync(ct);
         // Lock only the selected batch. Concurrent claims/cleanup skip each other's
         // rows; recheck ownership in DELETE as well as in the candidate selection.
-        return _db.Database.ExecuteSqlInterpolatedAsync($"""
+        return await _db.Database.ExecuteSqlInterpolatedAsync($"""
             WITH batch AS (
                 SELECT id FROM readings WHERE user_id IS NULL AND created_at <= {cutoff}
                 ORDER BY created_at, id LIMIT {take} FOR UPDATE SKIP LOCKED

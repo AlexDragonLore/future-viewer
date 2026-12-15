@@ -60,7 +60,7 @@ public sealed class SubscriptionService
         var count = await GetReadingsUsedTodayAsync(user, ct);
         if (count >= FreeDailyLimit)
             throw new QuotaExceededException(
-                $"Daily free reading limit reached ({FreeDailyLimit}). Subscribe for unlimited access.");
+                "Бесплатный расклад на сегодня уже использован. Следующий будет доступен завтра.");
     }
 
     public Task<Reading> AddReadingAsync(Reading reading, CancellationToken ct = default)
@@ -119,10 +119,16 @@ public sealed class SubscriptionService
         var user = await _users.GetByIdAsync(userId, ct)
             ?? throw new UnauthorizedException("User not found");
 
+        var now = DateTime.UtcNow;
         var isActive = IsSubscriptionActive(user);
         var usedToday = await GetReadingsUsedTodayAsync(user, ct);
         var canCreateIntroReading = !isActive && !user.HasUsedIntroReading
             && await _readings.CountByUserAsync(userId, ct) == 0;
+
+        // Use the same UTC days as the daily allowance and achievements.
+        var days = canCreateIntroReading
+            ? Array.Empty<DateTime>()
+            : await _readings.GetDistinctReadingDatesAsync(userId, now.Date.AddDays(-6), ct);
 
         return new SubscriptionStatusDto
         {
@@ -132,7 +138,9 @@ public sealed class SubscriptionService
             FreeReadingsUsedToday = usedToday,
             FreeReadingsDailyLimit = FreeDailyLimit,
             CanCreateFreeReading = isActive || usedToday < FreeDailyLimit,
-            CanCreateIntroReading = canCreateIntroReading
+            CanCreateIntroReading = canCreateIntroReading,
+            DailyResetAt = now.Date.AddDays(1),
+            RecentReadingDays = days.Where(date => date.Date <= now.Date).Select(DateOnly.FromDateTime).ToArray()
         };
     }
 

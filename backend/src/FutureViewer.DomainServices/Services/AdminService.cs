@@ -348,13 +348,20 @@ public sealed class AdminService
         var readingsToday = await _readings.CountSinceAsync(todayUtc, ct);
         var readingsThisWeek = await _readings.CountSinceAsync(weekAgoUtc, ct);
 
+        var today = DateOnly.FromDateTime(todayUtc);
+        var retentionFrom = today.AddDays(-28);
+        var retention = await _readings.GetReadingRetentionAsync(retentionFrom, today, ct);
+
         return new AdminStatsDto
         {
             TotalUsers = totalUsers,
             AdminCount = adminCount,
             ActiveSubscriptions = activeSubs,
             ReadingsToday = readingsToday,
-            ReadingsThisWeek = readingsThisWeek
+            ReadingsThisWeek = readingsThisWeek,
+            RetentionFrom = retentionFrom,
+            RetentionThrough = today.AddDays(-1),
+            Retention = retention
         };
     }
 

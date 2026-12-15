@@ -5,10 +5,9 @@ export interface LocalQuestionSafetyResult {
   suggestedQuestion?: string
 }
 
-const privacyMessage =
-  'Вопрос содержит сведения, которые могут относиться к персональным или чувствительным данным. Уберите имена, контакты, диагнозы, адреса и сведения, позволяющие определить конкретного человека.'
+const privacyMessage = 'В вопросе есть слишком личные подробности. Попробуй описать ситуацию в общих чертах.'
 
-const genericSuggestion = 'Какой безопасный и не связанный с личными данными взгляд на мою ситуацию я могу рассмотреть?'
+const genericSuggestion = 'Что в этой ситуации зависит от меня?'
 
 const rules: Array<{
   category: NonNullable<LocalQuestionSafetyResult['category']>
@@ -52,11 +51,42 @@ const rules: Array<{
   },
 ]
 
-const emailPattern = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/iu
+const emailPattern = /(?<![A-Z0-9._%+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/iu
 const phonePattern = /(?:^|\D)(?:\+?7|8)[\s()-]*\d{3}[\s()-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}(?:\D|$)/u
 const documentPattern = /(?:паспорт|снилс|инн|номер карты|cvv|cvc|банковск.{0,8}сч[её]т|\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b)/iu
 const addressPattern = /(?:улиц|проспект|переулок|шоссе|дом|квартир)[а-яё.\s-]{0,24}\d+/iu
-const accountPattern = /(?:telegram|телеграм|аккаунт|username|профиль)\s*[:@]\s*@?[a-z0-9_]{3,}/iu
+const accountPattern = /(?:(?:telegram|телеграм|аккаунт|username|профиль)\s*[:@]\s*@?[a-z0-9_]{3,}|(?<![\p{L}\p{N}])@[a-z0-9_]{3,32}(?![\p{L}\p{N}_]))/iu
+
+// Pro can keep the wording of a personal question without manually editing
+// common contact details. Only this local version goes to validation/history.
+const namePair = /(?<!\p{L})(?!(?:Что|Как|Почему|Когда|Зачем|Где|Куда|Кто|Чего|Будет|Можно|Если|Чем|Это)\s)\p{Lu}\p{Ll}{1,30}\s+\p{Lu}\p{Ll}{1,30}(?:\s+\p{Lu}\p{Ll}{1,30})?(?!\p{L})/gu
+const contactPhone = /(?<!\d)(?:\+?7|8)[\s()-]*\d{3}[\s()-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}(?!\d)/gu
+const relationship = /(?<!\p{L})(?:мо(?:й|я|его|ей|и|их|ему|им|ю)|наш\p{L}*|его|е[её]|их)\s+(?=(?:муж\p{L}*|жен[аыуе]|жены|партн[её]р\p{L}*|начальник\p{L}*|коллег\p{L}*|друг\p{L}*|подруг\p{L}*)(?!\p{L}))/giu
+
+function reference(_name: string, offset: number, input: string) {
+  const before = input.slice(Math.max(0, offset - 12), offset).toLowerCase().trimEnd().split(/\s+/).pop()
+  switch (before) {
+    case 'с': case 'со': case 'между': return 'этим человеком'
+    case 'к': case 'ко': return 'этому человеку'
+    case 'о': case 'об': return 'человеке'
+    case 'от': case 'для': case 'у': case 'про': case 'на': case 'без': return 'этого человека'
+    default: return 'этот человек'
+  }
+}
+
+export function prepareProQuestion(source: string) {
+  const original = source.normalize('NFKC').replace(/\s+/g, ' ').trim()
+  const safety = assessQuestionLocally(original)
+  // Never turn a blocked topic into a different question by removing its subject.
+  if (safety.blocked && safety.category !== 'personal_data') return original
+  if (documentPattern.test(original) || addressPattern.test(original)) return original
+  const prepared = original.replace(new RegExp(emailPattern.source, 'giu'), reference)
+    .replace(contactPhone, reference)
+    .replace(new RegExp(accountPattern.source, 'giu'), reference)
+    .replace(namePair, reference)
+    .replace(relationship, '')
+  return prepared === original ? source.trim() : prepared
+}
 
 export function assessQuestionLocally(source: string): LocalQuestionSafetyResult {
   const text = source.normalize('NFKC').replace(/\s+/g, ' ').trim()

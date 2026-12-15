@@ -7,6 +7,7 @@ import type { ReadingHistorySummary } from '@/types/history'
 
 const historyMock = vi.fn()
 const deleteMock = vi.fn()
+const searchMock = vi.fn()
 let serverReadings: ReadingHistorySummary[] = []
 
 vi.mock('@/api/readingApi', () => ({
@@ -14,6 +15,7 @@ vi.mock('@/api/readingApi', () => ({
     spreads: vi.fn(),
     create: vi.fn(),
     get: vi.fn(),
+    searchHistory: (query: string, page: number, pageSize: number) => searchMock(query, page, pageSize),
     historySummary: (page: number, pageSize: number) => historyMock(page, pageSize),
     delete: (id: string) => deleteMock(id),
   },
@@ -49,6 +51,7 @@ const sample: ReadingHistorySummary = {
 describe('HistoryView', () => {
   beforeEach(() => {
     historyMock.mockReset()
+    searchMock.mockReset()
     deleteMock.mockReset()
     serverReadings = []
     historyMock.mockImplementation(async (page: number, pageSize: number) => ({
@@ -111,6 +114,36 @@ describe('HistoryView', () => {
     await flushPromises()
     expect(deleteMock).toHaveBeenCalledTimes(2)
     expect(wrapper.find('a[href="/reading/r1"]').exists()).toBe(false)
+  })
+
+  it('ignores a late search after the query changes and returns to all pages when cleared', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      serverReadings = [sample]
+      let release!: () => void
+      searchMock.mockImplementationOnce(() => new Promise(resolve => {
+        release = () => resolve({ items: [], total: 0, page: 1, pageSize: 20 })
+      })).mockResolvedValueOnce({ items: [sample], total: 1, page: 1, pageSize: 20 })
+      const wrapper = await mountHistory()
+      await flushPromises()
+      const input = wrapper.get('input[type="search"]')
+      await input.setValue('ранний запрос')
+      await vi.advanceTimersByTimeAsync(260)
+      await input.setValue(' карта дня ')
+      await vi.advanceTimersByTimeAsync(260)
+      expect(searchMock).toHaveBeenLastCalledWith('карта дня', 1, 20)
+      release()
+      await flushPromises()
+      expect(wrapper.text()).toContain('Найдено 1')
+      expect(wrapper.text()).toContain(sample.question)
+      await wrapper.get('button[aria-label="Очистить поиск"]').trigger('click')
+      await flushPromises()
+      expect(historyMock).toHaveBeenCalledTimes(2)
+      expect(wrapper.text()).toContain('Всего раскладов 1')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('cancels removal without sending a deletion request', async () => {

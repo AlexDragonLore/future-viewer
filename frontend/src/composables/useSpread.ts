@@ -5,74 +5,60 @@ export interface SlotLayout {
   y: number
 }
 
-export function computeCardWidth(type: SpreadType, boardWidth: number): number {
+function playArea(height: number) {
+  const landscape = height < 430
+  const top = landscape ? 56 : Math.max(108, height * .18)
+  const bottom = landscape ? 62 : Math.max(82, height * .12)
+  return { top, available: Math.max(60, height - top - bottom) }
+}
+
+export function computeCardWidth(type: SpreadType, boardWidth: number, boardHeight = 0): number {
   if (!boardWidth || boardWidth <= 0) return 140
+  const available = boardHeight ? playArea(boardHeight).available : Infinity
   switch (type) {
     case SpreadType.SingleCard:
-      return Math.max(96, Math.min(200, boardWidth * 0.55))
+      return Math.min(200, Math.max(96, boardWidth * .55), available / 1.65)
     case SpreadType.ThreeCard:
-      if (boardWidth <= 420) return Math.max(72, Math.min(120, (boardWidth - 36) / 3))
-      return Math.max(72, Math.min(140, boardWidth / 3.6))
-    case SpreadType.CelticCross:
-      if (boardWidth <= 420) return Math.max(48, Math.min(68, (boardWidth - 52) / 4))
-      return Math.max(48, Math.min(140, boardWidth / 7.5))
+      return Math.min(140, Math.max(72, (boardWidth - 40) / 3), available / 1.65)
+    case SpreadType.CelticCross: {
+      const narrow = boardWidth <= 520
+      const columns = narrow ? 4 : 5
+      const rows = narrow ? 3 : 2
+      const maxWidth = Math.max(48, (boardWidth - (columns + 1) * 10) / columns)
+      return Math.min(140, maxWidth, (available / rows - 10) / 1.65)
+    }
     default:
       return 140
   }
 }
 
 export function computeSlots(type: SpreadType, boardWidth: number, boardHeight: number): SlotLayout[] {
-  const cx = boardWidth / 2
-  const cy = boardHeight / 2
-  const topSafe = Math.max(96, boardHeight * 0.18)
-  const bottomSafe = Math.max(72, boardHeight * 0.12)
-  const usableTop = topSafe
-  const usableBottom = Math.max(usableTop + 120, boardHeight - bottomSafe)
-  const usableCenter = (usableTop + usableBottom) / 2
-  const layoutCenterY = boardWidth <= 640 ? usableCenter : cy
+  const x = boardWidth / 2
+  const area = playArea(boardHeight)
+  const width = computeCardWidth(type, boardWidth, boardHeight)
+  const y = boardWidth > 640 && width * 1.65 < boardHeight - 2 * area.top
+    ? boardHeight / 2 : area.top + area.available / 2
 
   switch (type) {
-    case SpreadType.SingleCard:
-      return [{ x: cx, y: layoutCenterY }]
-
     case SpreadType.ThreeCard: {
-      const cardW = computeCardWidth(type, boardWidth)
-      const gap = boardWidth <= 420 ? Math.min(cardW + 8, (boardWidth - cardW) / 2) : Math.min(220, boardWidth / 4)
-      return [
-        { x: cx - gap, y: layoutCenterY },
-        { x: cx, y: layoutCenterY },
-        { x: cx + gap, y: layoutCenterY },
-      ]
+      const gap = Math.min(width + 44, (boardWidth - width - 18) / 2)
+      return [{ x: x - gap, y }, { x, y }, { x: x + gap, y }]
     }
-
     case SpreadType.CelticCross: {
-      if (boardWidth <= 420) {
-        const cardW = computeCardWidth(type, boardWidth)
-        const colGap = cardW + 8
-        const rowGap = cardW * 1.65 + 10
-        const startX = cx - colGap * 1.5
-        const startY = usableTop + cardW * 0.9
-        return Array.from({ length: 10 }, (_, i) => ({
-          x: startX + (i % 4) * colGap,
-          y: startY + Math.floor(i / 4) * rowGap,
-        }))
-      }
-      const unit = Math.min(170, boardWidth / 8)
-      return [
-        { x: cx - unit, y: cy },
-        { x: cx - unit, y: cy },
-        { x: cx - unit, y: cy + unit * 1.3 },
-        { x: cx - unit * 2.3, y: cy },
-        { x: cx - unit, y: cy - unit * 1.3 },
-        { x: cx + 0.3 * unit, y: cy },
-        { x: cx + unit * 2, y: cy + unit * 1.3 },
-        { x: cx + unit * 2, y: cy + unit * 0.4 },
-        { x: cx + unit * 2, y: cy - unit * 0.5 },
-        { x: cx + unit * 2, y: cy - unit * 1.4 },
-      ]
+      // Deal in reading order. A literal cross on a shallow board used to
+      // cover the first card completely and clip the top and bottom positions.
+      const columns = boardWidth <= 520 ? 4 : 5
+      const rows = Math.ceil(10 / columns)
+      return Array.from({ length: 10 }, (_, i) => {
+        const row = Math.floor(i / columns)
+        const inRow = Math.min(columns, 10 - row * columns)
+        return {
+          x: x + (i % columns - (inRow - 1) / 2) * (width + 10),
+          y: area.top + area.available / 2 + (row - (rows - 1) / 2) * (width * 1.65 + 10),
+        }
+      })
     }
-
     default:
-      return [{ x: cx, y: cy }]
+      return [{ x, y }]
   }
 }

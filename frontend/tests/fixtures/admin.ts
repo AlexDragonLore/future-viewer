@@ -84,5 +84,11 @@ export const adminFixtureResponses: Record<string, unknown> = {
   '/api/admin/stats': {
     totalUsers: 125, adminCount: 2, activeSubscriptions: 18,
     readingsToday: 30, readingsThisWeek: 143,
+    retentionFrom: '2026-09-01', retentionThrough: '2026-09-28',
+    retention: [
+      { date: '2026-09-03', started: 12, returnedD1: 4, returnedD7: 2 },
+      { date: '2026-09-23', started: 8, returnedD1: 1, returnedD7: null },
+      { date: '2026-09-28', started: 6, returnedD1: null, returnedD7: null },
+    ],
   },
 }

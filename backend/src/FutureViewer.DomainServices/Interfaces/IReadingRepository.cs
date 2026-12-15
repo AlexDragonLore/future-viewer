@@ -8,9 +8,11 @@ public interface IReadingRepository
 {
     Task<Reading> AddAsync(Reading reading, CancellationToken ct = default);
     Task<Reading?> GetByIdAsync(Guid id, CancellationToken ct = default);
+    Task<bool> RememberGuestForRegistrationAsync(Guid userId, Guid readingId, CancellationToken ct = default);
+    Task<Reading?> GetRegistrationGuestAsync(Guid userId, CancellationToken ct = default);
     Task<IReadOnlyList<Reading>> GetHistoryAsync(Guid userId, int take = 50, CancellationToken ct = default);
-    Task<IReadOnlyList<ReadingHistorySummaryDto>> GetHistorySummaryAsync(Guid userId, int skip, int take, CancellationToken ct = default);
-    Task<int> CountHistoryAsync(Guid userId, CancellationToken ct = default);
+    Task<IReadOnlyList<ReadingHistorySummaryDto>> GetHistorySummaryAsync(Guid userId, int skip, int take, string? search = null, CancellationToken ct = default);
+    Task<int> CountHistoryAsync(Guid userId, string? search = null, CancellationToken ct = default);
     Task<IReadOnlyList<Reading>> GetByUserAsync(Guid userId, int take, CancellationToken ct = default);
     Task<IReadOnlyList<Reading>> SearchForAdminAsync(Guid? userId, string? search, int skip, int take, CancellationToken ct = default);
     Task<IReadOnlyList<AdminReadingDto>> SearchAdminListAsync(Guid? userId, string? search, int skip, int take, bool includeInterpretation,
@@ -25,5 +27,7 @@ public interface IReadingRepository
     Task<int> CountByUserAsync(Guid userId, CancellationToken ct = default);
     Task<int> CountAsync(CancellationToken ct = default);
     Task<int> CountSinceAsync(DateTime fromUtc, CancellationToken ct = default);
+    Task<IReadOnlyList<ReadingRetentionDay>> GetReadingRetentionAsync(
+        DateOnly fromUtc, DateOnly todayUtc, CancellationToken ct = default);
     Task<IReadOnlyList<DateTime>> GetDistinctReadingDatesAsync(Guid userId, DateTime fromUtc, CancellationToken ct = default);
 }

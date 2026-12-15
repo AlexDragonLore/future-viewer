@@ -18,6 +18,8 @@
     <PackageReference Include="BCrypt.Net-Next" Version="4.0.3" />
     <PackageReference Include="OpenAI" Version="2.1.0" />
     <PackageReference Include="MailKit" Version="4.17.0" />
+    <!-- MimeKit also accepts the original 10.0.0 build. Use the serviced version. -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.10" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.10" />
   </ItemGroup>

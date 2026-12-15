@@ -122,7 +122,7 @@ public sealed class GuestReadingEndpointTests(IntegrationTestFixture fixture) : 
 
         var email = $"verified-guest-{Guid.NewGuid():N}@example.com";
         var registration = await browser.PostAsJsonAsync("/api/auth/register",
-            AuthTestExtensions.CreateRegistrationRequest(email, "password123"));
+            AuthTestExtensions.CreateRegistrationRequest(email, "password123", guest.Ticket));
         registration.StatusCode.Should().Be(HttpStatusCode.Accepted);
         var registered = (await registration.Content.ReadFromJsonAsync<RegisterResponse>())!;
         registered.VerificationRequired.Should().BeTrue();
@@ -130,6 +130,9 @@ public sealed class GuestReadingEndpointTests(IntegrationTestFixture fixture) : 
             .StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
         var emailBody = fixture.EmailSender.LastFor(email)!.HtmlBody;
+        emailBody.Should().Contain("Ваш расклад").And.Contain("дочитать")
+            .And.NotContain(guest.Ticket).And.NotContain(guest.Reading.Id.ToString())
+            .And.NotContain(guest.Reading.Question).And.NotContain(fullInterpretation);
         const string marker = "token=";
         var tokenStart = emailBody.IndexOf(marker, StringComparison.Ordinal);
         tokenStart.Should().BeGreaterThanOrEqualTo(0);
@@ -148,10 +151,23 @@ public sealed class GuestReadingEndpointTests(IntegrationTestFixture fixture) : 
         verified.Email.Should().Be(email);
         emailBrowser.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", verified.AccessToken);
 
-        var unlockedResponse = await emailBrowser.PostAsJsonAsync("/api/readings/guest/unlock", ticketRequest);
+        // The email browser has no local state from the registration browser.
+        // Reissuing the ticket must not extend the lifetime or consume an attempt.
+        verified.GuestReading.Should().NotBeNull();
+        verified.GuestReading!.ExpiresAt.Should().BeCloseTo(guest.ExpiresAt, TimeSpan.FromMicroseconds(1));
+        using (var pendingScope = fixture.Services.CreateScope())
+        {
+            var pendingDb = pendingScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            (await pendingDb.GuestReadingRegistrations.SingleAsync(x => x.UserId == verified.UserId))
+                .ReadingId.Should().Be(guest.Reading.Id);
+            (await pendingDb.Readings.SingleAsync(x => x.Id == guest.Reading.Id)).UserId.Should().BeNull();
+        }
+        var resumedTicket = new GuestReadingTicketRequest(verified.GuestReading.Ticket);
+        var unlockedResponse = await emailBrowser.PostAsJsonAsync("/api/readings/guest/unlock", resumedTicket);
         unlockedResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         var unlocked = (await unlockedResponse.Content.ReadFromJsonAsync<ReadingResult>())!;
-        unlocked.Should().BeEquivalentTo(protectedReading);
+        unlocked.Should().BeEquivalentTo(protectedReading, opts => opts.Excluding(r => r.CreatedAt));
+        unlocked.CreatedAt.Should().BeCloseTo(protectedReading.CreatedAt, TimeSpan.FromMicroseconds(1));
         unlocked.IsPreview.Should().BeFalse();
         unlocked.Interpretation.Should().Be(fullInterpretation);
         unlocked.Cards.Should().HaveCount(3);
@@ -159,8 +175,10 @@ public sealed class GuestReadingEndpointTests(IntegrationTestFixture fixture) : 
         // A retry after the intro/daily quota is consumed still returns the full same result.
         var retryResponse = await emailBrowser.PostAsJsonAsync("/api/readings/guest/unlock", ticketRequest);
         retryResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await retryResponse.Content.ReadFromJsonAsync<ReadingResult>()).Should().BeEquivalentTo(unlocked);
+        (await retryResponse.Content.ReadFromJsonAsync<ReadingResult>()).Should().BeEquivalentTo(protectedReading);
         using var claimedScope = fixture.Services.CreateScope();
+        (await claimedScope.ServiceProvider.GetRequiredService<AppDbContext>().GuestReadingRegistrations
+            .AnyAsync(x => x.ReadingId == unlocked.Id)).Should().BeFalse();
         var readings = claimedScope.ServiceProvider.GetRequiredService<IReadingRepository>();
         var claimed = (await readings.GetByIdAsync(unlocked.Id))!;
         claimed.UserId.Should().Be(verified.UserId);
@@ -171,6 +189,98 @@ public sealed class GuestReadingEndpointTests(IntegrationTestFixture fixture) : 
             .Content.ReadFromJsonAsync<SubscriptionStatusDto>())!;
         status.CanCreateIntroReading.Should().BeFalse();
         status.FreeReadingsUsedToday.Should().Be(1);
+        status.DailyResetAt.Should().Be(DateTime.UtcNow.Date.AddDays(1));
+        status.RecentReadingDays.Should().Equal(DateOnly.FromDateTime(guest.Reading.CreatedAt));
+        var nextLogin = await browser.PostAsJsonAsync("/api/auth/login", new { email, password = "password123" });
+        (await nextLogin.Content.ReadFromJsonAsync<AuthResponse>())!.GuestReading.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Resend_keeps_original_preview_and_a_repeat_registration_cannot_replace_it()
+    {
+        var browser = fixture.CreateClient();
+        var guest = await CreateGuest();
+        var other = await CreateGuest();
+        var email = $"resend-guest-{Guid.NewGuid():N}@example.com";
+        foreach (var ticket in new[] { guest.Ticket, other.Ticket })
+        {
+            var response = await browser.PostAsJsonAsync("/api/auth/register",
+                AuthTestExtensions.CreateRegistrationRequest(email, "password123", ticket));
+            response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+            (await response.Content.ReadAsStringAsync()).Should().NotContain("ticket").And.NotContain(guest.Reading.Question);
+        }
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var user = await db.Users.SingleAsync(u => u.Email == email);
+        user.EmailVerificationSentAt = DateTime.UtcNow.AddMinutes(-2);
+        await db.SaveChangesAsync();
+        (await browser.PostAsJsonAsync("/api/auth/resend-verification", new { email })).EnsureSuccessStatusCode();
+        var mail = fixture.EmailSender.LastFor(email)!;
+        mail.HtmlBody.Should().Contain("Ваш расклад").And.NotContain(guest.Ticket);
+        var token = mail.HtmlBody.Split("token=")[1].Split('"')[0];
+        var verified = await fixture.CreateClient().PostAsJsonAsync("/api/auth/verify-email", new { token });
+        verified.EnsureSuccessStatusCode();
+        var auth = (await verified.Content.ReadFromJsonAsync<AuthResponse>())!;
+        fixture.Services.GetRequiredService<GuestReadingTickets>().Read(auth.GuestReading!.Ticket).Id.Should().Be(guest.Reading.Id);
+        var login = await browser.PostAsJsonAsync("/api/auth/login", new { email, password = "password123" });
+        (await login.Content.ReadFromJsonAsync<AuthResponse>())!.GuestReading.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Correcting_the_registration_address_transfers_the_pending_link_only_to_the_last_address()
+    {
+        var client = fixture.CreateClient();
+        var guest = await CreateGuest(client);
+        var wrong = $"typo-{Guid.NewGuid():N}@example.com";
+        var corrected = $"correct-{Guid.NewGuid():N}@example.com";
+        foreach (var email in new[] { wrong, corrected })
+        {
+            var response = await client.PostAsJsonAsync("/api/auth/register",
+                AuthTestExtensions.CreateRegistrationRequest(email, "password123", guest.Ticket));
+            response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        }
+
+        async Task<AuthResponse> ConfirmAsync(string email)
+        {
+            var token = fixture.EmailSender.LastFor(email)!.HtmlBody.Split("token=")[1].Split('"')[0];
+            var response = await fixture.CreateClient().PostAsJsonAsync("/api/auth/verify-email", new { token });
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<AuthResponse>())!;
+        }
+
+        (await ConfirmAsync(wrong)).GuestReading.Should().BeNull();
+        var owner = await ConfirmAsync(corrected);
+        owner.GuestReading.Should().NotBeNull();
+        owner.GuestReading!.ExpiresAt.Should().BeCloseTo(guest.ExpiresAt, TimeSpan.FromMicroseconds(1));
+        fixture.Services.GetRequiredService<GuestReadingTickets>().Read(owner.GuestReading.Ticket)
+            .Id.Should().Be(guest.Reading.Id);
+    }
+
+    [Fact]
+    public async Task Invalid_ticket_and_expired_association_never_grant_a_preview()
+    {
+        var browser = fixture.CreateClient();
+        var guest = await CreateGuest();
+        using var scope = fixture.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        foreach (var ticket in new[] { guest.Reading.Id.ToString(), "not-a-ticket", guest.Ticket })
+        {
+            var email = $"expired-guest-{Guid.NewGuid():N}@example.com";
+            var response = await browser.PostAsJsonAsync("/api/auth/register",
+                AuthTestExtensions.CreateRegistrationRequest(email, "password123", ticket));
+            response.StatusCode.Should().Be(HttpStatusCode.Accepted);
+            var user = await db.Users.SingleAsync(u => u.Email == email);
+            var link = db.GuestReadingRegistrations.Where(x => x.UserId == user.Id);
+            (await link.AnyAsync()).Should().Be(ticket == guest.Ticket);
+            await link.ExecuteUpdateAsync(b => b.SetProperty(x => x.ExpiresAt, DateTime.UtcNow.AddSeconds(-1)));
+            var token = fixture.EmailSender.LastFor(email)!.HtmlBody.Split("token=")[1].Split('"')[0];
+            var verified = await fixture.CreateClient().PostAsJsonAsync("/api/auth/verify-email", new { token });
+            verified.EnsureSuccessStatusCode();
+            (await verified.Content.ReadFromJsonAsync<AuthResponse>())!.GuestReading.Should().BeNull();
+        }
+        await scope.ServiceProvider.GetRequiredService<IPrivacyRepository>().PurgeGuestReadingsBeforeAsync(DateTime.UtcNow.AddDays(-30));
+        (await db.GuestReadingRegistrations.AnyAsync(l => l.ReadingId == guest.Reading.Id)).Should().BeFalse();
+        (await db.Readings.AnyAsync(r => r.Id == guest.Reading.Id && r.UserId == null)).Should().BeTrue();
     }
 
     [Fact]
@@ -260,7 +370,11 @@ public sealed class GuestReadingEndpointTests(IntegrationTestFixture fixture) : 
     {
         var client = fixture.CreateClient();
         for (var i = 0; i < 3; i++) await CreateGuest(client);
-        (await client.PostAsJsonAsync("/api/readings/guest", Request())).StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        var limited = await client.PostAsJsonAsync("/api/readings/guest", Request());
+        limited.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        limited.Headers.RetryAfter.Should().NotBeNull();
+        limited.Headers.RetryAfter!.Delta.Should().BePositive().And.BeLessThanOrEqualTo(TimeSpan.FromHours(1));
+        (await limited.Content.ReadAsStringAsync()).Should().Contain("rate_limited").And.Contain("мин");
         await CreateGuest(); // Another client has its own allowance.
     }
 
