@@ -42,7 +42,7 @@ const streamTail = ref<HTMLElement | null>(null)
 let disposed = false
 let scrollRafId: number | null = null
 let manualScrollY: number | null = null
-let followingScroll = false
+let lastFrame = 0
 
 const { prose, text: targetText, live: streaming, playing, canSkip, showImmediately } =
   useInterpretationFlow(prefersReducedMotion, scheduleAutoScroll)
@@ -50,14 +50,15 @@ const { prose, text: targetText, live: streaming, playing, canSkip, showImmediat
 function onScroll() {
   if (manualScrollY === null || !streamTail.value) return
   manualScrollY = Math.min(manualScrollY, window.scrollY)
-  // Ignore the last few pixels of a cancelled smooth scroll. Resume only
-  // when the reader deliberately comes back down to the newest line.
+  // Resume only when the reader comes back down to the newest line.
   if (window.scrollY - manualScrollY > 12 && streamTail.value.getBoundingClientRect().bottom <= window.innerHeight) {
     manualScrollY = null
   }
 }
 
 function markUserScrollIntent() {
+  // A scrollTo here would also cancel a wheel event handled by the browser's
+  // compositor. Stop scheduling our own movement and let the gesture through.
   manualScrollY ??= window.scrollY
   cancelAutoScroll()
 }
@@ -69,32 +70,41 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 function scheduleAutoScroll() {
-  if (disposed || prefersReducedMotion.value || scrollRafId !== null || manualScrollY !== null) return
+  if (disposed || scrollRafId !== null || manualScrollY !== null || !canSkip.value) return
   if (typeof requestAnimationFrame === 'undefined') return
-  scrollRafId = requestAnimationFrame(() => {
-    scrollRafId = null
-    if (disposed || prefersReducedMotion.value || manualScrollY !== null) return
-    const tail = streamTail.value
-    if (!tail || !canSkip.value || document.querySelector('dialog[open]')) return
-    if (tail.getBoundingClientRect().bottom < window.innerHeight - 36) return
-    // A cached burst can fill several screens before someone reads a line.
-    // Once the first paragraph is in view, leave it there for them.
-    if (!streaming.value && prose.value && prose.value.getBoundingClientRect().top < 180) return
-    followingScroll = true
-    tail.scrollIntoView?.({ block: 'end', inline: 'nearest', behavior: 'smooth' })
-  })
+  scrollRafId = requestAnimationFrame(followTail)
+}
+
+function followTail(now: number) {
+  scrollRafId = null
+  const tail = streamTail.value
+  if (disposed || !tail || manualScrollY !== null || !canSkip.value || document.querySelector('dialog[open]')) return
+
+  const padding = Math.min(88, window.innerHeight * 0.11)
+  let remaining = tail.getBoundingClientRect().bottom + padding - window.innerHeight
+  // A complete response can fill several screens before someone reads a line.
+  // Keep the first paragraph in view as we reveal the rest of that response.
+  if (!streaming.value && prose.value) {
+    remaining = Math.min(remaining, prose.value.getBoundingClientRect().top - 135)
+  }
+  if (remaining <= 1) return
+
+  // Native smooth scroll can keep moving after a wheel/touch gesture. Ease
+  // toward the latest line one cancellable frame at a time instead.
+  const elapsed = lastFrame ? Math.min(32, now - lastFrame) : 16
+  lastFrame = now
+  const step = Math.ceil(remaining * (1 - Math.exp(-elapsed / 80)))
+  const before = window.scrollY
+  window.scrollBy({ top: step, behavior: 'instant' })
+  if (step < remaining && window.scrollY > before) scheduleAutoScroll()
 }
 
 function cancelAutoScroll() {
-  if (followingScroll) {
-    // Cancel any native smooth scroll before the wheel/touch/key takes over.
-    window.scrollTo({ top: window.scrollY, behavior: 'instant' })
-    followingScroll = false
-  }
   if (scrollRafId !== null && typeof cancelAnimationFrame !== 'undefined') {
     cancelAnimationFrame(scrollRafId)
   }
   scrollRafId = null
+  lastFrame = 0
 }
 
 const ready = computed(() => auth.isAuthenticated && auth.subscription !== null
@@ -264,7 +274,7 @@ function again() {
   background: linear-gradient(180deg, #281e3b 80%, transparent);
 }
 .interpretation-header .eyebrow { margin-bottom: 0; }
-.stream-tail { display: block; scroll-margin-bottom: clamp(60px, 12vh, 105px); }
+.stream-tail { display: block; }
 .show-now {
   min-height: 44px;
   color: var(--gold);

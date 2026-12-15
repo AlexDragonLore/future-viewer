@@ -360,16 +360,8 @@ describe('ResultView', () => {
   })
 
   it('keeps following streamed interpretation while new text is typed', async () => {
-    const scrollIntoView = vi.fn()
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      configurable: true,
-      value: scrollIntoView,
-    })
+    const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
     const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
-    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 2400 })
-    Object.defineProperty(document.body, 'scrollHeight', { configurable: true, value: 2400 })
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 700 })
-    Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 })
 
     const { wrapper } = await mountResult({ ...sample, interpretation: null })
     const tail = wrapper.get('.stream-tail').element
@@ -381,33 +373,32 @@ describe('ResultView', () => {
     store.streamingText = 'Первая строка интерпретации. Вторая строка появляется ниже.'
     await flushPromises()
     await vi.advanceTimersByTimeAsync(180)
-    expect(scrollIntoView).not.toHaveBeenCalled()
-    bounds.mockReturnValue(new DOMRect(0, 750, 1, 1))
-    await vi.advanceTimersByTimeAsync(1200)
-
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'end', inline: 'nearest', behavior: 'smooth' })
+    expect(scrollBy).not.toHaveBeenCalled()
+    bounds.mockReturnValue(new DOMRect(0, window.innerHeight + 50, 1, 1))
+    await vi.advanceTimersByTimeAsync(160)
+    expect(scrollBy).toHaveBeenCalled()
+    const move = scrollBy.mock.calls[0][0] as unknown as ScrollToOptions
+    expect(move.top).toBeGreaterThan(0)
+    expect(move.top).toBeLessThan(50)
+    scrollBy.mockClear()
+    window.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }))
+    // Writing the current position here can cancel the browser's own wheel gesture.
     expect(scrollTo).not.toHaveBeenCalled()
+    store.streamingText += ' Ещё один абзац.'
+    await vi.advanceTimersByTimeAsync(500)
+    expect(scrollBy).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
-  it('does not force-scroll when the user has scrolled away from the stream tail', async () => {
-    const scrollIntoView = vi.fn()
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      configurable: true,
-      value: scrollIntoView,
-    })
+  it('resumes following only after the reader scrolls back down to the latest line', async () => {
+    const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
     const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
-    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 4200 })
-    Object.defineProperty(document.body, 'scrollHeight', { configurable: true, value: 4200 })
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 700 })
-    Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 })
-
-    await mountResult({ ...sample, interpretation: null })
-    await flushPromises()
-    await vi.advanceTimersByTimeAsync(160)
-    scrollIntoView.mockClear()
-    scrollTo.mockClear()
-    window.dispatchEvent(new WheelEvent('wheel'))
+    const position = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(400)
+    const { wrapper } = await mountResult({ ...sample, interpretation: null })
+    const bounds = vi.spyOn(wrapper.get('.stream-tail').element, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(0, 1800, 1, 1))
+    window.dispatchEvent(new Event('touchmove'))
+    position.mockReturnValue(100)
     window.dispatchEvent(new Event('scroll'))
 
     const store = useReadingStore()
@@ -418,12 +409,20 @@ describe('ResultView', () => {
     await flushPromises()
     await vi.advanceTimersByTimeAsync(160)
 
-    expect(scrollIntoView).not.toHaveBeenCalled()
+    expect(scrollBy).not.toHaveBeenCalled()
     expect(scrollTo).not.toHaveBeenCalled()
+
+    position.mockReturnValue(450)
+    bounds.mockReturnValue(new DOMRect(0, window.innerHeight - 20, 1, 1))
+    window.dispatchEvent(new Event('scroll'))
+    store.streamingText += ' Продолжение текста после возвращения.'
+    await vi.advanceTimersByTimeAsync(320)
+    expect(scrollBy).toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('cancels pending Markdown and auto-scroll work when the result view is closed', async () => {
-    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
     const { wrapper } = await mountResult({ ...sample, interpretation: null }, () => {
       useReadingStore().cardsReady = true
     })
@@ -431,10 +430,10 @@ describe('ResultView', () => {
     await flushPromises()
     wrapper.unmount()
     vi.mocked(safeMarkdown).mockClear()
-    scrollIntoView.mockClear()
+    scrollBy.mockClear()
     await vi.advanceTimersByTimeAsync(500)
     expect(safeMarkdown).not.toHaveBeenCalled()
-    expect(scrollIntoView).not.toHaveBeenCalled()
+    expect(scrollBy).not.toHaveBeenCalled()
   })
 
   it('clicking "новый расклад" resets store and navigates home', async () => {
